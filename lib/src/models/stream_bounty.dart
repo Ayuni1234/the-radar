@@ -34,6 +34,7 @@ class StreamBounty {
     this.matchPeriod,
     this.maxSubmissions = 3,
     this.submissionCount = 0,
+    this.releaseRequestedAt,
   });
 
   final String id;
@@ -79,6 +80,12 @@ class StreamBounty {
   /// Confirmed uploads attached to this escrow so far.
   final int submissionCount;
 
+  /// When the assigned operator asked the scout to release the escrow.
+  final DateTime? releaseRequestedAt;
+
+  /// True once the operator has asked for escrow release.
+  bool get hasRequestedRelease => releaseRequestedAt != null;
+
   bool get isFunded =>
       status == 'funded' || status == 'accepted' || status == 'live';
   bool get isOpen => status == 'open';
@@ -123,6 +130,7 @@ class StreamBounty {
     String? matchPeriod,
     int? maxSubmissions,
     int? submissionCount,
+    DateTime? releaseRequestedAt,
   }) =>
       StreamBounty(
         id: id,
@@ -151,6 +159,7 @@ class StreamBounty {
         matchPeriod: matchPeriod ?? this.matchPeriod,
         maxSubmissions: maxSubmissions ?? this.maxSubmissions,
         submissionCount: submissionCount ?? this.submissionCount,
+        releaseRequestedAt: releaseRequestedAt ?? this.releaseRequestedAt,
       );
 
   factory StreamBounty.fromJson(Map<String, Object?> json) {
@@ -187,6 +196,9 @@ class StreamBounty {
           (json['max_submissions'] as num?)?.toInt() ?? 3,
       submissionCount:
           (json['submission_count'] as num?)?.toInt() ?? 0,
+      releaseRequestedAt:
+          DateTime.tryParse(json['release_requested_at']?.toString() ?? '')
+              ?.toLocal(),
       completedAt: DateTime.tryParse(json['completed_at']?.toString() ?? '')
           ?.toLocal(),
       createdAt:

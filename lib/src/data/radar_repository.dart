@@ -41,8 +41,21 @@ class RadarRepository {
   /// Supabase session and hits the live table, while the local demo sign-in
   /// has no Supabase session and stays on the in-memory demo seed even when
   /// the build has Supabase credentials configured.
+  /// Test seam: force live/demo bounty mode without a real backend.
+  @visibleForTesting
+  bool? debugBountiesLive;
+
+  /// Test seam: intercept live bounty updates in controller tests.
+  @visibleForTesting
+  Future<bool> Function(String id, Map<String, Object?> patch)?
+      debugUpdateBounty;
+
   bool get _liveBounties =>
-      _live && SupabaseConfig.auth.currentSession != null;
+      debugBountiesLive ??
+      (_live && SupabaseConfig.auth.currentSession != null);
+
+  /// True when stream bounties talk to the real Supabase table.
+  bool get bountiesLive => _liveBounties;
 
   /// Applies [_writeTimeout] to a Supabase request. On expiry the returned
   /// future completes with the error object below, which
@@ -1015,6 +1028,8 @@ class RadarRepository {
   /// Client-side status edit. Most transitions go through dedicated RPCs or
   /// edge functions; this is the thin update used for assign/start/finish.
   Future<bool> updateBounty(String id, Map<String, Object?> patch) async {
+    final intercept = debugUpdateBounty;
+    if (intercept != null) return intercept(id, patch);
     if (!_liveBounties) {
       for (var i = 0; i < DemoSeed.streamBounties.length; i++) {
         if (DemoSeed.streamBounties[i].id == id) {
@@ -1045,6 +1060,8 @@ class RadarRepository {
             'match_period': patch['match_period'] ?? b.matchPeriod,
             'max_submissions': patch['max_submissions'] ?? b.maxSubmissions,
             'submission_count': patch['submission_count'] ?? b.submissionCount,
+            'release_requested_at': patch['release_requested_at'] ??
+                b.releaseRequestedAt?.toIso8601String(),
             'completed_at': b.completedAt?.toIso8601String(),
             'created_at': b.createdAt.toIso8601String(),
           });
@@ -1054,16 +1071,25 @@ class RadarRepository {
       return false;
     }
     try {
-      await SupabaseConfig.client
+      final res = await SupabaseConfig.client
           .from('stream_bounties')
           .update(patch)
-          .eq('id', id);
-      return true;
+          .eq('id', id)
+          .select('id');
+      return res.isNotEmpty;
     } catch (e) {
       debugPrint('[RadarRepo] updateBounty failed: $e');
       return false;
     }
   }
+
+  /// Operator asks the scout to release the escrow. The poster-only
+  /// `release_bounty` RPC stays untouched; this only stamps the request on
+  /// the assigned live bounty (allowed by the streamer update policy).
+  Future<bool> requestBountyRelease(String bountyId) => updateBounty(
+        bountyId,
+        {'release_requested_at': DateTime.now().toUtc().toIso8601String()},
+      );
 
   /// Poster-only escrow release through the `release_bounty` SECURITY
   /// DEFINER RPC. Returns true when the bounty flipped to completed.

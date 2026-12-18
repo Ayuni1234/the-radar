@@ -1055,7 +1055,10 @@ class StreamBountiesController extends AsyncNotifier<List<StreamBounty>> {
     final ok = await RadarRepository.instance.releaseBounty(bountyId);
     if (!ok) {
       await refresh();
-      return (false, 'Release failed — you can only release live/finished broadcasts');
+      return (
+        false,
+        'Release failed — only the scout who posted this bounty can release a live upload.'
+      );
     }
     final payoutId =
         await RadarRepository.instance.triggerBountyPayout(bountyId);
@@ -1071,6 +1074,63 @@ class StreamBountiesController extends AsyncNotifier<List<StreamBounty>> {
     return (
       true,
       'Escrow released — automatic payout queued (will retry)'
+    );
+  }
+
+  /// Claims a bounty from the caller's side of the escrow.
+  ///
+  /// - Demo mode and the poster: releases directly via [releaseEscrow].
+  /// - Live operator (not the poster): never calls `release_bounty` (which
+  ///   is poster-only); stamps `release_requested_at` and tells the operator
+  ///   to wait for the scout's approval in the Review tab.
+  Future<({bool ok, bool released, String message})> claimBounty(
+    StreamBounty bounty,
+  ) async {
+    final live = RadarRepository.instance.bountiesLive;
+    final session = ref.read(sessionProvider);
+    final profileId = session?.profileId;
+    final isPoster =
+        profileId != null && profileId == bounty.posterProfileId;
+
+    if (!live || isPoster) {
+      final (ok, message) = await releaseEscrow(bounty.id);
+      return (ok: ok, released: ok, message: message);
+    }
+
+    if (profileId == null) {
+      return (
+        ok: false,
+        released: false,
+        message: 'You must be signed in to request the escrow release.'
+      );
+    }
+
+    if (bounty.hasRequestedRelease) {
+      await refresh();
+      return (
+        ok: true,
+        released: false,
+        message:
+            'Release already requested — waiting for the scout to approve in the Review tab.'
+      );
+    }
+
+    final ok = await RadarRepository.instance
+        .requestBountyRelease(bounty.id);
+    await refresh();
+    if (!ok) {
+      return (
+        ok: false,
+        released: false,
+        message:
+            'Could not request release — check your connection and try again.'
+      );
+    }
+    return (
+      ok: true,
+      released: false,
+      message:
+          'Release requested — the scout must approve it in the Review tab. Pi payout follows approval.'
     );
   }
 

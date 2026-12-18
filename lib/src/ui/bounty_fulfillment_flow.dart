@@ -9,8 +9,10 @@ import 'package:intl/intl.dart';
 import '../data/camera_recorder.dart';
 import '../data/location_service.dart';
 import '../data/media_upload_service.dart';
+import '../data/radar_repository.dart';
 import '../models/stream_bounty.dart';
 import '../pi/pi_service.dart' show PiPaymentPhase;
+import '../state/auth_controller.dart';
 import '../state/radar_providers.dart';
 import '../supabase/supabase_config.dart';
 import 'design/radar_design.dart';
@@ -88,8 +90,19 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   bool _recording = false;
   CameraRecording? _clip;
   String? _uploadedUrl;
+  bool _released = false;
+  bool _releaseRequested = false;
+  String? _releaseMessage;
 
   StreamBounty get b => widget.bounty;
+
+  /// Live operator claiming someone else's bounty: request release instead
+  /// of calling the poster-only release RPC.
+  bool get _isLiveOperator {
+    if (!RadarRepository.instance.bountiesLive) return false;
+    final profileId = ref.watch(sessionProvider)?.profileId;
+    return profileId != null && profileId != b.posterProfileId;
+  }
 
   @override
   void initState() {
@@ -99,6 +112,15 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         ..add(1)
         ..add(2)
         ..add(3);
+    }
+    if (b.hasRequestedRelease) {
+      _done.add(4);
+      _releaseRequested = true;
+    }
+    if (b.status == 'completed') {
+      _done.add(4);
+      _releaseRequested = false;
+      _released = true;
     }
     _active = _done.isEmpty ? 1 : (_done.reduce((a, b) => a > b ? a : b) + 1);
     if (_active > 4) _active = 4;
@@ -186,6 +208,9 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                         bounty: b,
                         escrowed: escrowed,
                         paid: _done.contains(4),
+                        released: _released,
+                        requested: _releaseRequested,
+                        statusMessage: _releaseMessage,
                         ready: _allDone,
                         busy: _busy,
                         onRequest: _requestPayment,
@@ -325,14 +350,14 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         }
         if (_busy) {
           return (
-            label: 'Claiming…',
+            label: _isLiveOperator ? 'Requesting release…' : 'Claiming…',
             icon: Icons.hourglass_empty,
             onPressed: null,
           );
         }
         return (
-          label: 'Claim bounty',
-          icon: Icons.payment,
+          label: _isLiveOperator ? 'Request release' : 'Claim bounty',
+          icon: _isLiveOperator ? Icons.outbox_outlined : Icons.payment,
           onPressed: _allDone ? _requestPayment : null,
         );
     }
@@ -371,6 +396,12 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         }
         return form.missingReason;
       default:
+        if (_done.contains(4)) {
+          if (_releaseRequested && !_released) {
+            return 'Release requested — waiting for the scout to approve in the Review tab.';
+          }
+          return null;
+        }
         if (_allDone) return null;
         return 'Finish GPS check-in, recording and upload first.';
     }
@@ -726,17 +757,22 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   Future<void> _requestPayment() async {
     if (!_allDone || _busy || _done.contains(4)) return;
     setState(() => _busy = true);
-    final (ok, message) =
-        await ref.read(streamBountiesProvider.notifier).releaseEscrow(b.id);
+    final res =
+        await ref.read(streamBountiesProvider.notifier).claimBounty(b);
     if (!mounted) return;
     setState(() {
       _busy = false;
-      if (ok) _done.add(4);
+      _releaseMessage = res.message;
+      if (res.ok) {
+        _done.add(4);
+        _released = res.released;
+        _releaseRequested = !res.released;
+      }
     });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: ok ? RadarTheme.panelHighest : RadarTheme.alert,
-      content: Text(message,
+      backgroundColor: res.ok ? RadarTheme.panelHighest : RadarTheme.alert,
+      content: Text(res.message,
           style: RadarType.bodySm.copyWith(color: RadarTheme.textPrimary)),
     ));
   }
@@ -2095,6 +2131,9 @@ class _PaymentStep extends StatelessWidget {
     required this.bounty,
     required this.escrowed,
     required this.paid,
+    required this.released,
+    required this.requested,
+    required this.statusMessage,
     required this.ready,
     required this.busy,
     required this.onRequest,
@@ -2104,6 +2143,9 @@ class _PaymentStep extends StatelessWidget {
   final StreamBounty bounty;
   final bool escrowed;
   final bool paid;
+  final bool released;
+  final bool requested;
+  final String? statusMessage;
   final bool ready;
   final bool busy;
   final VoidCallback onRequest;
@@ -2186,6 +2228,48 @@ class _PaymentStep extends StatelessWidget {
               ],
             ),
           ),
+          if (released || requested) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: (released ? RadarTheme.radar : RadarTheme.gold)
+                    .withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(RadarRadius.card),
+                border: Border.all(
+                  color: (released ? RadarTheme.radar : RadarTheme.gold)
+                      .withValues(alpha: 0.4),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    released ? Icons.verified : Icons.hourglass_top,
+                    size: 16,
+                    color: released
+                        ? RadarTheme.radar
+                        : RadarTheme.goldBright,
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      statusMessage ??
+                          (released
+                              ? 'Escrow released — payout settled to the streamer\'s Pi wallet.'
+                              : 'Release requested — waiting for the scout to approve in the Review tab.'),
+                      style: RadarType.bodySm.copyWith(
+                        fontSize: 10.5,
+                        height: 1.35,
+                        color: RadarTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           RadarGhostButton(
             label: 'Open the review room',
