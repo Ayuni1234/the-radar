@@ -15,6 +15,7 @@ import '../state/radar_providers.dart';
 import '../supabase/supabase_config.dart';
 import 'design/radar_design.dart';
 import 'radar_theme.dart';
+import 'review_room_screen.dart';
 
 /// Bounty Fulfillment — the four-step escrow workflow, exactly as the bounty
 /// cards and the design spec define it:
@@ -28,9 +29,17 @@ import 'radar_theme.dart';
 /// Steps are strictly sequential: each gate unlocks only once the previous
 /// one is recorded, and re-opening a part-finished gig restores its progress.
 class BountyFulfillmentFlow extends ConsumerStatefulWidget {
-  const BountyFulfillmentFlow({super.key, required this.bounty});
+  const BountyFulfillmentFlow({
+    super.key,
+    required this.bounty,
+    this.onOpenReview,
+  });
 
   final StreamBounty bounty;
+
+  /// Opens the Review room. When null, the flow pushes the Review room on
+  /// its own route.
+  final VoidCallback? onOpenReview;
 
   @override
   ConsumerState<BountyFulfillmentFlow> createState() =>
@@ -178,7 +187,8 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                         ready: _allDone,
                         busy: _busy,
                         onRequest: _requestPayment,
-                        onReview: () => Navigator.of(context).maybePop(),
+                        onReview: () =>
+                            widget.onOpenReview ?? _openReviewRoom(),
                       ),
                   },
                 ),
@@ -190,6 +200,12 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         ],
       ),
     );
+  }
+
+  void _openReviewRoom() {
+    Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+      builder: (_) => const ReviewRoomScreen(),
+    ));
   }
 
   // ------------------------------------------------------------- step actions

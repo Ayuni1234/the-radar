@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../main.dart' show HomeShell;
+
 import '../models/feed_post.dart' show distanceKm;
 import '../data/location_service.dart';
 import '../models/stream_bounty.dart';
@@ -626,7 +628,13 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
     if (!mounted) return;
     setState(() => _busy = false);
     await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => BountyFulfillmentFlow(bounty: b),
+      builder: (_) => BountyFulfillmentFlow(
+        bounty: b,
+        onOpenReview: () {
+          Navigator.of(context).pop();
+          HomeShell.goTo(context, 4);
+        },
+      ),
     ));
   }
 }
