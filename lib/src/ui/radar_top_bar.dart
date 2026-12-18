@@ -64,96 +64,111 @@ class RadarTopBar extends ConsumerWidget {
       color: RadarTheme.panelLowest.withValues(alpha: 0.92),
       child: SafeArea(
         bottom: false,
-        child: SizedBox(
-          height: kRadarTopBarHeight,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: RadarSpace.md),
-            child: Row(
-              children: [
-                if (onBack != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 2),
-                    child: _BarIcon(
-                      icon: Icons.arrow_back,
-                      tooltip: 'Back',
-                      onTap: onBack!,
-                    ),
-                  ),
-                RadarMark(size: onBack == null ? 34 : 28),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 400;
+            final proVisible =
+                showPro && MediaQuery.sizeOf(context).width >= 360;
+            return SizedBox(
+              height: kRadarTopBarHeight,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 12 : RadarSpace.md),
+                child: Row(
+                  children: [
+                    if (onBack != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: _BarIcon(
+                          icon: Icons.arrow_back,
+                          tooltip: 'Back',
+                          onTap: onBack!,
+                        ),
+                      ),
+                    RadarMark(size: compact ? 28 : (onBack == null ? 34 : 28)),
+                    SizedBox(width: compact ? 6 : 8),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Flexible(
-                            child: Text(
-                              AppBrand.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: RadarType.heading(
-                                22,
-                                weight: FontWeight.w700,
-                                color: const Color(0xFFF0FFEE),
-                                tracking: 1.3,
-                                height: 1.0,
-                              ),
-                            ),
-                          ),
-                          // The PRO pill is dropped on phones narrower than 360px
-                          // so the wordmark keeps room beside the actions.
-                          if (showPro && MediaQuery.sizeOf(context).width >= 360) ...[
-                            const SizedBox(width: 5),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: RadarTheme.panelHighest,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                'PRO',
-                                style: RadarType.caps.copyWith(
-                                  fontSize: 8.5,
-                                  color: RadarTheme.radar,
-                                  height: 1.1,
+                          Row(
+                            children: [
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    AppBrand.name,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: RadarType.heading(
+                                      22,
+                                      weight: FontWeight.w700,
+                                      color: const Color(0xFFF0FFEE),
+                                      tracking: 1.3,
+                                      height: 1.0,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          const LiveDot(size: 6, animate: false),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              '$place • $live live ${live == 1 ? 'pitch' : 'pitches'}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: RadarType.caps.copyWith(
-                                fontSize: 9.5,
-                                letterSpacing: 0.5,
-                                color: RadarTheme.textDim,
+                              if (proVisible) ...[
+                                const SizedBox(width: 5),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: RadarTheme.panelHighest,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    'PRO',
+                                    style: RadarType.caps.copyWith(
+                                      fontSize: 8.5,
+                                      color: RadarTheme.radar,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              const LiveDot(size: 6, animate: false),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  '$place • $live live ${live == 1 ? 'pitch' : 'pitches'}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: RadarType.caps.copyWith(
+                                    fontSize: 9.5,
+                                    letterSpacing: 0.5,
+                                    color: RadarTheme.textDim,
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                    ?trailing,
+                    _PiBalanceChip(compact: compact, onTap: onBalanceTap),
+                    SizedBox(width: compact ? 5 : 8),
+                    _AvatarButton(
+                      name: name,
+                      url: profile?.avatarUrl,
+                      onTap: onAvatarTap,
+                      size: compact ? 28 : 32,
+                    ),
+                  ],
                 ),
-                ?trailing,
-                _PiBalanceChip(onTap: onBalanceTap),
-                const SizedBox(width: 8),
-                _AvatarButton(name: name, url: profile?.avatarUrl, onTap: onAvatarTap),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -185,17 +200,20 @@ class _BarIcon extends StatelessWidget {
 }
 
 class _PiBalanceChip extends StatelessWidget {
-  const _PiBalanceChip({this.onTap});
+  const _PiBalanceChip({this.onTap, this.compact = false});
 
   final VoidCallback? onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
+    final circle = compact ? 14.0 : 16.0;
     return GestureDetector(
       onTap: onTap,
       child: Container(
         key: const ValueKey('pi-balance-chip'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? 6 : 8, vertical: compact ? 3 : 4),
         decoration: BoxDecoration(
           color: RadarTheme.panelHighest,
           borderRadius: BorderRadius.circular(999),
@@ -210,8 +228,8 @@ class _PiBalanceChip extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 16,
-              height: 16,
+              width: circle,
+              height: circle,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: RadarTheme.goldBright,
@@ -220,17 +238,17 @@ class _PiBalanceChip extends StatelessWidget {
               child: Text(
                 'π',
                 style: RadarType.caps.copyWith(
-                  fontSize: 10,
+                  fontSize: compact ? 9 : 10,
                   color: const Color(0xFF442B00),
                   height: 1.0,
                 ),
               ),
             ),
-            const SizedBox(width: 5),
+            SizedBox(width: compact ? 4 : 5),
             Text(
               '142.50',
               style: RadarType.metricMd.copyWith(
-                fontSize: 15,
+                fontSize: compact ? 13 : 15,
                 color: RadarTheme.goldBright,
                 height: 1.0,
               ),
@@ -243,11 +261,12 @@ class _PiBalanceChip extends StatelessWidget {
 }
 
 class _AvatarButton extends StatelessWidget {
-  const _AvatarButton({this.name = '', this.url, this.onTap});
+  const _AvatarButton({this.name = '', this.url, this.onTap, this.size = 32});
 
   final String name;
   final String? url;
   final VoidCallback? onTap;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -256,7 +275,7 @@ class _AvatarButton extends StatelessWidget {
       child: RadarAvatar(
         name: name.isEmpty ? 'Radar' : name,
         url: url,
-        size: 32,
+        size: size,
         ring: RadarTheme.radar.withValues(alpha: 0.30),
       ),
     );

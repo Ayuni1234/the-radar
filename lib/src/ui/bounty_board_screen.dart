@@ -5,7 +5,6 @@ import 'package:intl/intl.dart';
 import '../models/feed_post.dart' show distanceKm;
 import '../data/location_service.dart';
 import '../models/stream_bounty.dart';
-import '../models/user_profile.dart';
 import '../pi/pi_service.dart' show PiPaymentPhase;
 import '../state/auth_controller.dart';
 import '../state/radar_providers.dart';
@@ -24,45 +23,90 @@ import '../analytics/tracking_session.dart';
 /// four-step fulfilment flow (GPS check-in → record → upload → request
 /// payment); releasing the escrow itself stays on the scout side, in the
 /// Review tab.
-class BountyBoardScreen extends ConsumerWidget {
+class BountyBoardScreen extends ConsumerStatefulWidget {
   const BountyBoardScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BountyBoardScreen> createState() => _BountyBoardScreenState();
+}
+
+class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
+  double? _deviceLat;
+  double? _deviceLon;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _locate());
+  }
+
+  /// Ask for a device GPS fix so tasks sort from where the operator stands.
+  /// Falls back to the profile's regional base while waiting or if denied.
+  Future<void> _locate() async {
+    try {
+      final here = await LocationService.instance.getCurrent();
+      if (!mounted) return;
+      setState(() {
+        _deviceLat = here.lat;
+        _deviceLon = here.lon;
+      });
+    } catch (_) {
+      // Permission denied or no fix: keep the regional base distance.
+    }
+  }
+
+  Future<void> _refresh() async {
+    await ref.read(streamBountiesProvider.notifier).refresh();
+    if (mounted) await _locate();
+  }
+
+  ({double lat, double lon})? _origin(RadarSession? session) {
+    final lat = _deviceLat ?? session?.viewerLatitude;
+    final lon = _deviceLon ?? session?.viewerLongitude;
+    if (lat == null || lon == null) return null;
+    return (lat: lat, lon: lon);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final bountiesAsync = ref.watch(streamBountiesProvider);
     final session = ref.watch(sessionProvider);
     final flow = ref.watch(paymentFlowProvider);
-    final profiles = ref.watch(profilesProvider).value ?? const <UserProfile>[];
 
     final all = bountiesAsync.value ?? const <StreamBounty>[];
-    final funded = all.where((b) => b.isFunded).toList();
     final completed = all.where((b) => b.status == 'completed').toList();
     final earnings = completed.fold<double>(0, (sum, b) => sum + b.amountPi);
 
-    UserProfile? me;
-    for (final p in profiles) {
-      if (p.id == session?.profileId) {
-        me = p;
-        break;
-      }
-    }
-
     // Unfunded posts stay off the streamer board until their escrow is paid.
-    final entries = funded;
-    final myUploads = all.where((b) {
-      final mine = session == null || b.streamerProfileId == session.profileId;
-      final uploaded = b.status == 'live' ||
-          b.status == 'completed' ||
-          (b.streamUrl?.trim().isNotEmpty ?? false);
-      return mine && uploaded;
-    }).toList();
+    // Funded tasks are ordered closest-first from the user's position to the
+    // pinned pitch; bounties without a pin fall to the bottom.
+    final origin = _origin(session);
+    final scored = <(StreamBounty, double?)>[
+      for (final b in all.where((b) => b.isFunded))
+        (
+          b,
+          origin == null
+              ? null
+              : bountyDistanceKm(
+                  lat: origin.lat, lon: origin.lon, bounty: b),
+        ),
+    ];
+    scored.sort((a, b) {
+      final da = a.$2;
+      final db = b.$2;
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return da.compareTo(db);
+    });
+    final onDeviceGps = _deviceLat != null && _deviceLon != null;
 
     return Scaffold(
       backgroundColor: RadarTheme.ink,
       body: RefreshIndicator(
         color: RadarTheme.radar,
         backgroundColor: RadarTheme.panel,
-        onRefresh: () => ref.read(streamBountiesProvider.notifier).refresh(),
+        onRefresh: _refresh,
         child: Column(
           children: [
             RadarTopBar(
@@ -77,95 +121,43 @@ class BountyBoardScreen extends ConsumerWidget {
                   MaterialPageRoute<void>(
                       builder: (_) => const BlindTestScreen()),
                 ),
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints.tightFor(width: 34, height: 34),
+                visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.visibility_off_outlined,
-                    size: 19, color: RadarTheme.textDim),
+                    size: 18, color: RadarTheme.textDim),
               ),
             ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                 children: [
-                  _OperatorHeader(
-                    session: session,
-                    earnings: earnings,
-                    completed: completed.length,
-                    reputation: me?.credibilityScore ?? 0,
-                  ),
-                  const SizedBox(height: 12),
-                  _ProximityRadar(count: funded.length),
-                  if (myUploads.isEmpty) ...[
-                    const SizedBox(height: 12),
-                    const _HunterNoUploads(),
-                  ],
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'OPEN MATCH ESCROWS',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: RadarType.heading(
-                            22,
-                            weight: FontWeight.w700,
-                            color: const Color(0xFFF0FFEE),
-                            tracking: 0.8,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: RadarTheme.radar.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          'LIVE',
-                          style: RadarType.capsTight.copyWith(
-                            fontSize: 8.5,
-                            color: RadarTheme.radar,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      RadarCaps(
-                        'AUTO-REFRESH 10s',
-                        size: 8,
-                        color: RadarTheme.textDim,
-                        tracking: 0.6,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
+                  _BoardHeader(count: scored.length, onDeviceGps: onDeviceGps),
                   if (flow.phase == PiPaymentPhase.completed) ...[
+                    const SizedBox(height: 10),
                     _EscrowBanner(
                       message: flow.message ?? 'Escrow secured in your wallet.',
                     ),
-                    const SizedBox(height: 10),
                   ],
-                  if (entries.isEmpty)
+                  const SizedBox(height: 12),
+                  if (scored.isEmpty)
                     _EmptyBounties(
                       onPost: () => showPostBountySheet(context),
                     )
                   else
-                    for (final (i, bounty) in entries.indexed)
+                    for (final (i, entry) in scored.indexed)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: i == 0
-                            ? _FeaturedEscrowCard(
-                                bounty: bounty,
-                                profiles: profiles,
-                                session: session,
-                                urgent: _isUrgent(bounty),
-                              )
-                            : _CompactEscrowCard(
-                                bounty: bounty,
-                                session: session,
-                              ),
+                        child: _BountyTaskCard(
+                          bounty: entry.$1,
+                          distanceKm: entry.$2,
+                          nearest: i == 0 && entry.$2 != null,
+                        ),
                       ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
+                  const HowToFilmPanel(),
+                  const SizedBox(height: 12),
                   const _HowOperatorBountiesWork(),
                   const SizedBox(height: 12),
                   Center(
@@ -182,13 +174,6 @@ class BountyBoardScreen extends ConsumerWidget {
         ),
       ),
     );
-  }
-
-  static bool _isUrgent(StreamBounty b) {
-    final k = b.kickoffAt;
-    if (k == null) return false;
-    final d = k.difference(DateTime.now());
-    return !d.isNegative && d.inMinutes <= 60;
   }
 
   static void _showWallet(BuildContext context, double earnings) {
@@ -264,250 +249,77 @@ class _SimpleSheet extends StatelessWidget {
   }
 }
 
-class _OperatorHeader extends StatelessWidget {
-  const _OperatorHeader({
-    required this.session,
-    required this.earnings,
-    required this.completed,
-    required this.reputation,
-  });
+class _BoardHeader extends StatelessWidget {
+  const _BoardHeader({required this.count, required this.onDeviceGps});
 
-  final RadarSession? session;
-  final double earnings;
-  final int completed;
-  final double reputation;
+  final int count;
+  final bool onDeviceGps;
 
   @override
   Widget build(BuildContext context) {
-    final verified = session?.kycVerified ?? false;
-    return RadarPanel(
-      padding: const EdgeInsets.all(14),
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          RadarTheme.panel,
-          RadarTheme.panel.withValues(alpha: 0.92),
-        ],
-      ),
-      child: Column(
-        children: [
-          Row(
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const LiveDot(size: 9, animate: false),
-              const SizedBox(width: 6),
-              Flexible(
-                child: RadarCaps(
-                  'Status: Available to Film',
-                  size: 9.5,
-                  color: RadarTheme.radar,
-                  tracking: 1.0,
+              Text(
+                'OPEN BOUNTIES',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: RadarType.heading(
+                  21,
+                  weight: FontWeight.w700,
+                  color: const Color(0xFFF0FFEE),
+                  tracking: 0.6,
                 ),
               ),
-              const Spacer(),
-              Icon(
-                verified ? Icons.verified : Icons.verified_outlined,
-                size: 13,
-                color:
-                    verified ? RadarTheme.goldBright : RadarTheme.textFaint,
-              ),
-              const SizedBox(width: 4),
+              const SizedBox(height: 2),
               Text(
-                verified ? 'Verified Pi Pioneer' : 'Pi Pioneer',
-                style: RadarType.capsTight.copyWith(
-                  fontSize: 8.5,
+                '$count open ${count == 1 ? 'task' : 'tasks'} · nearest first'
+                '${onDeviceGps ? ' · GPS' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: RadarType.bodySm.copyWith(
+                  fontSize: 10.5,
                   color: RadarTheme.textDim,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: RadarTheme.radar.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: RadarTheme.radar.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: _MetricBox(
-                  label: 'My Filming Earnings',
-                  trailing: 'ESCROW SECURE',
-                  value: '${fmtPi(earnings)} π',
-                  suffix: '~${(earnings * 31.5).toStringAsFixed(0)} USD',
-                  accent: RadarTheme.goldBright,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _MetricBox(
-                  label: 'Reputation Score',
-                  trailing: '',
-                  value: '${reputation.toStringAsFixed(0)}%',
-                  suffix: '$completed Matched',
-                  accent: const Color(0xFFF0FFEE),
-                  icon: Icons.speed,
-                ),
+              Icon(Icons.near_me_outlined, size: 12, color: RadarTheme.radar),
+              const SizedBox(width: 4),
+              RadarCaps(
+                'CLOSEST FIRST',
+                size: 7.5,
+                color: RadarTheme.radar,
+                tracking: 0.6,
               ),
             ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
-
-class _MetricBox extends StatelessWidget {
-  const _MetricBox({
-    required this.label,
-    required this.trailing,
-    required this.value,
-    required this.suffix,
-    required this.accent,
-    this.icon,
-  });
-
-  final String label;
-  final String trailing;
-  final String value;
-  final String suffix;
-  final Color accent;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: RadarTheme.panelHigh,
-        borderRadius: BorderRadius.circular(RadarRadius.card),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: RadarCaps(label, size: 8.5, tracking: 0.6),
-              ),
-              if (icon != null)
-                Icon(icon, size: 13, color: RadarTheme.radar)
-              else
-                RadarCaps(
-                  trailing,
-                  size: 7.5,
-                  color: RadarTheme.goldBright,
-                  tracking: 0.4,
-                ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  value,
-                  style: RadarType.metricLg.copyWith(
-                    fontSize: 24,
-                    color: accent,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  suffix,
-                  style: RadarType.bodySm.copyWith(
-                    fontSize: 9.5,
-                    color: RadarTheme.textDim,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProximityRadar extends StatelessWidget {
-  const _ProximityRadar({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = count;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: RadarTheme.panelHigh,
-        borderRadius: BorderRadius.circular(RadarRadius.sheet),
-        boxShadow: const [BoxShadow(color: Color(0x4D000000), blurRadius: 12)],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: RadarTheme.panelLowest,
-              borderRadius: BorderRadius.circular(RadarRadius.card),
-            ),
-            child: Stack(
-              children: [
-                Center(
-                  child: Icon(Icons.radar,
-                      size: 24, color: RadarTheme.cyanDeep),
-                ),
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: LiveDot(size: 5, color: RadarTheme.cyanDeep, animate: false),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                RadarCaps(
-                  'HUD Range • 5 KM Radius',
-                  size: 8.5,
-                  color: RadarTheme.cyanDeep,
-                  tracking: 1.0,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '$total High-Value ${total == 1 ? 'Bounty' : 'Bounties'} active nearby',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: RadarType.heading(
-                    18,
-                    weight: FontWeight.w600,
-                    color: RadarTheme.textPrimary,
-                    height: 1.1,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Icon(Icons.tune, size: 19, color: RadarTheme.textDim),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Cards
-// ---------------------------------------------------------------------------
 
 class _EscrowBadge extends StatelessWidget {
-  const _EscrowBadge({required this.amount, this.label = 'Payout Escrow'});
+  const _EscrowBadge({required this.amount});
 
   final double amount;
-  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -521,7 +333,7 @@ class _EscrowBadge extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
-          RadarCaps(label, size: 8, tracking: 0.5),
+          RadarCaps('Reward', size: 8, tracking: 0.5),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
@@ -547,24 +359,6 @@ class _EscrowBadge extends StatelessWidget {
   }
 }
 
-class _FeaturedEscrowCard extends ConsumerStatefulWidget {
-  const _FeaturedEscrowCard({
-    required this.bounty,
-    required this.profiles,
-    required this.session,
-    required this.urgent,
-  });
-
-  final StreamBounty bounty;
-  final List<UserProfile> profiles;
-  final RadarSession? session;
-  final bool urgent;
-
-  @override
-  ConsumerState<_FeaturedEscrowCard> createState() =>
-      _FeaturedEscrowCardState();
-}
-
 class _BountyStatusPill extends StatelessWidget {
   const _BountyStatusPill({required this.bounty});
 
@@ -575,7 +369,7 @@ class _BountyStatusPill extends StatelessWidget {
     final (label, color, icon, fill) = bounty.isFull
         ? (
             'Full for now',
-            RadarTheme.textFaint,
+            RadarTheme.textDim,
             Icons.block,
             RadarTheme.panelHigh,
           )
@@ -584,35 +378,34 @@ class _BountyStatusPill extends StatelessWidget {
                 'Claimed',
                 RadarTheme.cyanDeep,
                 Icons.person_pin_circle_outlined,
-                RadarTheme.info.withValues(alpha: 0.14),
+                RadarTheme.info.withValues(alpha: 0.22),
               )
             : (
                 'Most needed',
                 RadarTheme.goldBright,
                 Icons.local_fire_department_outlined,
-                RadarTheme.gold.withValues(alpha: 0.14),
+                RadarTheme.gold.withValues(alpha: 0.22),
               );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
         color: fill,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+        border: Border.all(color: color.withValues(alpha: 0.55), width: 1.1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 11, color: color),
+          Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: RadarType.capsTight.copyWith(
-                fontSize: 8,
-                color: color,
-              ),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: RadarType.capsTight.copyWith(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              color: color,
             ),
           ),
         ],
@@ -621,194 +414,94 @@ class _BountyStatusPill extends StatelessWidget {
   }
 }
 
-class _HunterNoUploads extends StatelessWidget {
-  const _HunterNoUploads();
+class _CardMeta extends StatelessWidget {
+  const _CardMeta({required this.icon, required this.label, required this.color});
+
+  final IconData icon;
+  final String label;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    return RadarPanel(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.upload_file_outlined,
-                  size: 18, color: RadarTheme.cyanDeep),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'NO UPLOADS YET',
-                  style: RadarType.heading(
-                    16,
-                    weight: FontWeight.w600,
-                    color: RadarTheme.textPrimary,
-                    tracking: 0.5,
-                  ),
-                ),
-              ),
-              RadarCaps('START HERE', size: 7.5, color: RadarTheme.goldBright),
-            ],
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 12, color: color),
+        const SizedBox(width: 3),
+        Text(
+          label,
+          maxLines: 1,
+          style: RadarType.capsTight.copyWith(
+            fontSize: 9,
+            color: RadarTheme.textPrimary,
           ),
-          const SizedBox(height: 6),
-          Text(
-            'Read “How to film”, then pick an open “Most needed” bounty to '
-            'record your first scout-ready clip.',
-            style: RadarType.bodySm.copyWith(
-              fontSize: 10.5,
-              height: 1.4,
-              color: RadarTheme.textDim,
-            ),
-          ),
-          const SizedBox(height: 10),
-          const HowToFilmPanel(initiallyExpanded: true),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _FeaturedEscrowCardState extends ConsumerState<_FeaturedEscrowCard> {
+class _BountyTaskCard extends ConsumerStatefulWidget {
+  const _BountyTaskCard({
+    required this.bounty,
+    required this.distanceKm,
+    required this.nearest,
+  });
+
+  final StreamBounty bounty;
+  final double? distanceKm;
+  final bool nearest;
+
+  @override
+  ConsumerState<_BountyTaskCard> createState() => _BountyTaskCardState();
+}
+
+class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
   bool _busy = false;
 
   @override
   Widget build(BuildContext context) {
     final b = widget.bounty;
-    UserProfile? poster;
-    for (final p in widget.profiles) {
-      if (p.id == b.posterProfileId) {
-        poster = p;
-        break;
-      }
-    }
-    final kickoff = b.kickoffAt;
-    final remaining = kickoff?.difference(DateTime.now());
-    final urgencyLabel = remaining == null
-        ? 'ESCROW HELD'
+    final full = b.isFull;
+    final remaining = b.kickoffAt?.difference(DateTime.now());
+    final kickoff = remaining == null
+        ? null
         : (remaining.isNegative
             ? 'LIVE NOW'
             : 'KICKOFF IN ${_short(remaining).toUpperCase()}');
+    final km = widget.distanceKm;
+    final distanceLabel =
+        km == null ? null : '${km.toStringAsFixed(1)} km away';
+    final action = full
+        ? 'Full for now'
+        : (b.isClaimed ? 'Open active task' : 'Open task & start filming');
 
     return Opacity(
-      opacity: b.isFull ? 0.55 : 1,
-      child: Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
+      opacity: full ? 0.68 : 1,
+      child: Material(
         color: RadarTheme.panel,
-        borderRadius: BorderRadius.circular(RadarRadius.sheet),
-        boxShadow: const [
-          BoxShadow(color: Color(0x80000000), blurRadius: 24, offset: Offset(0, 8)),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            color: widget.urgent
-                ? const Color(0xFF93000A)
-                : RadarTheme.panelHighest,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            child: Row(
-              children: [
-                Icon(
-                  widget.urgent ? Icons.crisis_alert : Icons.lock_clock,
-                  size: 15,
-                  color: widget.urgent
-                      ? const Color(0xFFFFDAD6)
-                      : RadarTheme.goldBright,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    widget.urgent
-                        ? 'URGENT • $urgencyLabel'
-                        : 'FUNDED ESCROW • $urgencyLabel',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: RadarType.caps.copyWith(
-                      fontSize: 9,
-                      letterSpacing: 0.8,
-                      color: widget.urgent
-                          ? const Color(0xFFFFDAD6)
-                          : RadarTheme.goldBright,
-                    ),
-                  ),
-                ),
-                Text(
-                  'PITCH SLOT #${(b.id.hashCode.abs() % 9) + 1}',
-                  style: RadarType.capsTight.copyWith(
-                    fontSize: 8,
-                    color: widget.urgent
-                        ? const Color(0xB3FFDAD6)
-                        : RadarTheme.textDim,
-                  ),
-                ),
-              ],
-            ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(RadarRadius.sheet),
+          side: BorderSide(
+            color: widget.nearest && !full
+                ? RadarTheme.radar.withValues(alpha: 0.5)
+                : RadarTheme.stroke,
           ),
-          Padding(
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _busy ? null : () => _open(b),
+          child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: Row(
-                        children: [
-                          RadarAvatar(
-                            name: b.posterName,
-                            url: poster?.avatarUrl,
-                            size: 38,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        b.posterName.toUpperCase(),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: RadarType.caps.copyWith(
-                                          fontSize: 9,
-                                          color: RadarTheme.cyanDeep,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 3),
-                                    Icon(Icons.star,
-                                        size: 11,
-                                        color: RadarTheme.goldBright),
-                                    const SizedBox(width: 2),
-                                    Text(
-                                      (poster?.rating ?? 4.5)
-                                          .toStringAsFixed(1),
-                                      style: RadarType.capsTight.copyWith(
-                                        fontSize: 8.5,
-                                        color: RadarTheme.goldBright,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Verified European Scouting Network',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: RadarType.bodySm.copyWith(
-                                    fontSize: 10,
-                                    color: RadarTheme.textDim,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: _BountyStatusPill(bounty: b),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -816,394 +509,122 @@ class _FeaturedEscrowCardState extends ConsumerState<_FeaturedEscrowCard> {
                   ],
                 ),
                 const SizedBox(height: 10),
+                Text(
+                  b.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: RadarType.heading(
+                    18,
+                    weight: FontWeight.w600,
+                    color: RadarTheme.textPrimary,
+                    height: 1.15,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 Row(
                   children: [
-                    Flexible(child: _BountyStatusPill(bounty: b)),
+                    Icon(Icons.person_outline,
+                        size: 13, color: RadarTheme.textDim),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        '${b.posterName} • ${b.areaName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: RadarType.bodySm.copyWith(
+                          fontSize: 10.5,
+                          color: RadarTheme.textDim,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                _ProspectPreview(bounty: b),
-                const SizedBox(height: 10),
-                _TelemetrySpecs(bounty: b),
-                const SizedBox(height: 12),
-                RadarPrimaryButton(
-                  label: b.isFull
-                      ? 'Full for now'
-                      : (b.isClaimed
-                          ? 'Open claimed bounty'
-                          : 'Claim bounty & navigate to pitch'),
-                  icon: b.isFull
-                      ? Icons.block
-                      : (_busy ? Icons.sync : Icons.lock_open),
-                  height: 48,
-                  onPressed: _busy || b.isFull ? null : () => _claim(b),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 5,
+                  children: [
+                    if (distanceLabel != null)
+                      _CardMeta(
+                        icon: Icons.navigation_outlined,
+                        label: distanceLabel,
+                        color: RadarTheme.cyanDeep,
+                      ),
+                    if (kickoff != null)
+                      _CardMeta(
+                        icon: Icons.schedule,
+                        label: kickoff,
+                        color: RadarTheme.textDim,
+                      ),
+                    _CardMeta(
+                      icon: Icons.timer_outlined,
+                      label: '${b.durationMinutes} min tape',
+                      color: RadarTheme.textDim,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 11),
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: full
+                        ? RadarTheme.panelHigh
+                        : RadarTheme.radar.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(RadarRadius.card),
+                    border: Border.all(
+                      color: full
+                          ? RadarTheme.stroke
+                          : RadarTheme.radar.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        full ? Icons.block : Icons.play_arrow_rounded,
+                        size: 16,
+                        color: full ? RadarTheme.textFaint : RadarTheme.radar,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          action,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: RadarType.capsTight.copyWith(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: full
+                                ? RadarTheme.textFaint
+                                : RadarTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right,
+                        size: 18,
+                        color: full ? RadarTheme.textFaint : RadarTheme.textDim,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-        ],
-      ),
-      ),
-    );
-  }
-
-  Future<void> _claim(StreamBounty b) async {
-    if (b.isFull) return;
-    setState(() => _busy = true);
-    if (b.status == 'funded') {
-      await ref.read(streamBountiesProvider.notifier).acceptBounty(b.id);
-    }
-    if (!mounted) return;
-    setState(() => _busy = false);
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => BountyFulfillmentFlow(bounty: b),
-    ));
-  }
-}
-
-class _ProspectPreview extends StatelessWidget {
-  const _ProspectPreview({required this.bounty});
-
-  final StreamBounty bounty;
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(RadarRadius.card),
-      child: SizedBox(
-        height: 128,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            ColoredBox(
-              color: RadarTheme.panelHighest,
-              child: CustomPaint(
-                painter: TacticalGridPainter(spacing: 28),
-              ),
-            ),
-            // Floodlit pitch suggestion, drawn rather than photographed so it
-            // renders identically offline in the Pi Browser.
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(0.2, -0.4),
-                    radius: 1.1,
-                    colors: [
-                      RadarTheme.radar.withValues(alpha: 0.16),
-                      RadarTheme.panelLowest.withValues(alpha: 0.9),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      RadarTheme.panelLowest.withValues(alpha: 0),
-                      RadarTheme.panelLowest.withValues(alpha: 0.95),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 10,
-              right: 10,
-              bottom: 8,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  RadarCaps(
-                    'PROSPECT FOCUS',
-                    size: 8.5,
-                    color: RadarTheme.greenDeep,
-                    tracking: 1.0,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    bounty.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: RadarType.heading(
-                      19,
-                      weight: FontWeight.w600,
-                      color: const Color(0xFFF0FFEE),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Icon(Icons.pin_drop_outlined,
-                          size: 12, color: RadarTheme.cyanDeep),
-                      const SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
-                          bounty.venueName ?? bounty.areaName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: RadarType.bodySm.copyWith(
-                            fontSize: 10,
-                            color: RadarTheme.cyanDeep,
-                          ),
-                        ),
-                      ),
-                      if (bounty.kickoffAt != null) ...[
-                        const SizedBox(width: 8),
-                        Icon(Icons.schedule,
-                            size: 12, color: RadarTheme.radar),
-                        const SizedBox(width: 3),
-                        Text(
-                          DateFormat('EEE d MMM • HH:mm')
-                              .format(bounty.kickoffAt!),
-                          style: RadarType.bodySm.copyWith(
-                            fontSize: 10,
-                            color: RadarTheme.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
       ),
     );
   }
-}
 
-class _TelemetrySpecs extends StatelessWidget {
-  const _TelemetrySpecs({required this.bounty});
-
-  final StreamBounty bounty;
-
-  @override
-  Widget build(BuildContext context) {
-    final specs = <(IconData, String)>[
-      (Icons.videocam_outlined, '1080p 60FPS or 4K'),
-      (Icons.straighten, 'Midfield Elevation'),
-      (Icons.timer_outlined, '${bounty.durationMinutes}m Uncut Tape'),
-      (Icons.hardware_outlined, 'Tripod Recommended'),
-    ];
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: RadarTheme.panelHigh,
-        borderRadius: BorderRadius.circular(RadarRadius.card),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          RadarCaps(
-            'Scout Telemetry Specs',
-            size: 8.5,
-            color: RadarTheme.textDim,
-            tracking: 0.8,
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 10,
-            runSpacing: 6,
-            children: [
-              for (final (icon, label) in specs)
-                SizedBox(
-                  width: 138,
-                  child: Row(
-                    children: [
-                      Icon(icon, size: 14, color: RadarTheme.radar),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: RadarType.capsTight.copyWith(
-                            fontSize: 9,
-                            color: RadarTheme.textPrimary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CompactEscrowCard extends ConsumerStatefulWidget {
-  const _CompactEscrowCard({
-    required this.bounty,
-    required this.session,
-  });
-
-  final StreamBounty bounty;
-  final RadarSession? session;
-
-  @override
-  ConsumerState<_CompactEscrowCard> createState() =>
-      _CompactEscrowCardState();
-}
-
-class _CompactEscrowCardState extends ConsumerState<_CompactEscrowCard> {
-  @override
-  Widget build(BuildContext context) {
-    final b = widget.bounty;
-    final remaining = b.kickoffAt?.difference(DateTime.now());
-    final standby = b.isFunded;
-    final full = b.isFull;
-    final kickoff = remaining == null
-        ? ''
-        : (remaining.isNegative ? 'LIVE NOW' : 'KICKOFF IN ${_short(remaining).toUpperCase()}');
-    final lat = widget.session?.viewerLatitude;
-    final lon = widget.session?.viewerLongitude;
-    final km = (lat == null || lon == null || b.latitude == null || b.longitude == null)
-        ? null
-        : distanceKm(lat1: lat, lon1: lon, lat2: b.latitude!, lon2: b.longitude!).round();
-    final distance = km?.toString();
-
-    return Opacity(
-      opacity: full ? 0.55 : 1,
-      child: RadarPanel(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(child: _BountyStatusPill(bounty: b)),
-                        if (kickoff.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              kickoff,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: RadarType.capsTight.copyWith(
-                                fontSize: 8,
-                                color: RadarTheme.textDim,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      b.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: RadarType.heading(
-                        18,
-                        weight: FontWeight.w600,
-                        color: RadarTheme.textPrimary,
-                        height: 1.05,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${b.posterName} • ${b.areaName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: RadarType.bodySm.copyWith(
-                        fontSize: 10.5,
-                        color: RadarTheme.textDim,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              _EscrowBadge(amount: b.amountPi, label: 'Escrow'),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Icon(Icons.navigation_outlined,
-                  size: 13, color: RadarTheme.cyanDeep),
-              const SizedBox(width: 3),
-              Flexible(
-                child: Text(
-                  distance == null ? b.areaName : '$distance km away',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: RadarType.capsTight.copyWith(
-                    fontSize: 8.5,
-                    color: RadarTheme.textPrimary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Icon(Icons.cell_tower, size: 13, color: RadarTheme.radar),
-              const SizedBox(width: 3),
-              Flexible(
-                child: Text(
-                  standby ? 'Secondary Angle' : 'Awaiting Pi escrow',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: RadarType.capsTight.copyWith(
-                    fontSize: 8.5,
-                    color: standby ? RadarTheme.radar : RadarTheme.textDim,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              GestureDetector(
-                onTap: full ? null : () => _open(context, b),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: RadarTheme.panelHighest,
-                    borderRadius: BorderRadius.circular(RadarRadius.base),
-                  ),
-                  child: Text(
-                    full
-                        ? 'FULL FOR NOW'
-                        : (standby ? 'CLAIM STANDBY' : 'VIEW BOUNTY'),
-                    style: RadarType.capsTight.copyWith(
-                      fontSize: 8.5,
-                      color: full
-                          ? RadarTheme.textFaint
-                          : (standby
-                              ? RadarTheme.cyanDeep
-                              : RadarTheme.textDim),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      ),
-    );
-  }
-
-  Future<void> _open(BuildContext context, StreamBounty b) async {
-    if (b.isFull) return;
-    if (b.status == 'funded') {
+  Future<void> _open(StreamBounty b) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    if (!b.isFull && b.status == 'funded') {
       await ref.read(streamBountiesProvider.notifier).acceptBounty(b.id);
     }
-    if (!context.mounted) return;
+    if (!mounted) return;
+    setState(() => _busy = false);
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => BountyFulfillmentFlow(bounty: b),
     ));
@@ -1219,7 +640,7 @@ class _HowOperatorBountiesWork extends StatelessWidget {
       ('1', 'GPS Check-In', 'Geofenced pitch lock', RadarTheme.radar),
       ('2', 'Record', 'Uncut high-FPS tape', RadarTheme.cyanDeep),
       ('3', 'Upload', 'Direct Pi sync', RadarTheme.info),
-      ('4', 'Request Payment', 'Escrow released', RadarTheme.goldBright),
+      ('4', 'Claim Bounty', 'Escrow payout in Pi', RadarTheme.goldBright),
     ];
     return RadarPanel(
       padding: const EdgeInsets.all(14),
@@ -1270,7 +691,7 @@ class _HowOperatorBountiesWork extends StatelessWidget {
                       Text(
                         title,
                         textAlign: TextAlign.center,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: RadarType.capsTight.copyWith(
                           fontSize: 8.5,
@@ -1634,11 +1055,13 @@ double? bountyDistanceKm({
   required double lon,
   required StreamBounty bounty,
 }) {
-  if (bounty.latitude == null || bounty.longitude == null) return null;
+  final lat2 = bounty.venueLatitude ?? bounty.latitude;
+  final lon2 = bounty.venueLongitude ?? bounty.longitude;
+  if (lat2 == null || lon2 == null) return null;
   return distanceKm(
     lat1: lat,
     lon1: lon,
-    lat2: bounty.latitude!,
-    lon2: bounty.longitude!,
+    lat2: lat2,
+    lon2: lon2,
   );
 }

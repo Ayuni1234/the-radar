@@ -280,6 +280,9 @@ class _RadarNavBar extends StatelessWidget {
             children: [
               for (final (i, d) in _destinations.indexed)
                 Expanded(
+                  // Give the active pill extra room so its full label fits
+                  // on narrow phones.
+                  flex: i == index ? 2 : 1,
                   child: _NavBarItem(
                     label: d.$1,
                     tooltip: d.$2,
@@ -336,24 +339,25 @@ class _NavBarItem extends StatelessWidget {
                       border: Border.all(
                           color: RadarTheme.pi.withValues(alpha: 0.55)),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(icon, size: 17, color: accent),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(icon, size: 17, color: accent),
+                          const SizedBox(width: 5),
+                          Text(
                             label,
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            softWrap: false,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: accent,
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 )
@@ -362,14 +366,20 @@ class _NavBarItem extends StatelessWidget {
                   children: [
                     Icon(icon, size: 20, color: RadarTheme.textDim),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w600,
-                        color: RadarTheme.textDim,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: RadarTheme.textDim,
+                          ),
+                        ),
                       ),
                     ),
                   ],

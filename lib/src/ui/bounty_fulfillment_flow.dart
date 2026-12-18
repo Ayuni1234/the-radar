@@ -131,7 +131,9 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               children: [
-                const HowToFilmPanel(),
+                _BountyDetailCard(bounty: b),
+                const SizedBox(height: 12),
+                const HowToFilmPanel(initiallyExpanded: true),
                 const SizedBox(height: 12),
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
@@ -567,6 +569,172 @@ String _mimeForExtension(String ext) {
 }
 
 // ---------------------------------------------------------------------------
+// Bounty details
+// ---------------------------------------------------------------------------
+
+/// Summary of the task a camera operator is about to film: match details,
+/// pitch location, Pi reward and the target player to track.
+class _BountyDetailCard extends StatelessWidget {
+  const _BountyDetailCard({required this.bounty});
+
+  final StreamBounty bounty;
+
+  static String _targetPlayer(StreamBounty b) {
+    final text = '${b.title} ${b.brief}';
+    final match = RegExp(
+      r'Player\s*#\d+(?:\s*\([^)]*\))?',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (match != null) {
+      return match
+          .group(0)!
+          .replaceFirst(RegExp(r'^player', caseSensitive: false), 'Player');
+    }
+    return 'Whole match — track standout plays';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final venueParts = <String>[
+      if ((bounty.venueName ?? '').trim().isNotEmpty)
+        bounty.venueName!.trim(),
+      bounty.areaName.trim(),
+    ];
+    final kickoff = bounty.kickoffAt == null
+        ? 'Not scheduled'
+        : DateFormat('EEE d MMM • HH:mm').format(bounty.kickoffAt!);
+    final brief = bounty.brief.trim();
+
+    return RadarPanel(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: RadarCaps(
+                  'BOUNTY DETAILS',
+                  size: 8.5,
+                  color: RadarTheme.radar,
+                  tracking: 1.0,
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: RadarTheme.gold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: RadarTheme.gold.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Text(
+                  '${fmtPi(bounty.amountPi)} π reward',
+                  style: RadarType.capsTight.copyWith(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    color: RadarTheme.goldBright,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            bounty.title,
+            style: RadarType.heading(
+              18,
+              weight: FontWeight.w600,
+              color: RadarTheme.textPrimary,
+              height: 1.15,
+            ),
+          ),
+          if (brief.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              brief,
+              style: RadarType.bodySm.copyWith(
+                fontSize: 10.5,
+                height: 1.4,
+                color: RadarTheme.textDim,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          _DetailLine(
+            icon: Icons.sports_soccer,
+            label: 'Target player',
+            value: _targetPlayer(bounty),
+          ),
+          _DetailLine(
+            icon: Icons.place_outlined,
+            label: 'Pitch location',
+            value: venueParts.isEmpty
+                ? 'Location not set'
+                : venueParts.join(' • '),
+          ),
+          _DetailLine(
+            icon: Icons.schedule,
+            label: 'Match details',
+            value: '$kickoff · ${bounty.durationMinutes} min uncut tape',
+          ),
+          _DetailLine(
+            icon: Icons.workspace_premium_outlined,
+            label: 'Pi reward',
+            value: '${fmtPi(bounty.amountPi)} π held in escrow',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailLine extends StatelessWidget {
+  const _DetailLine({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 15, color: RadarTheme.cyanDeep),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                RadarCaps(label, size: 7.5, tracking: 0.6),
+                const SizedBox(height: 1),
+                Text(
+                  value,
+                  style: RadarType.bodySm.copyWith(
+                    fontSize: 10.5,
+                    height: 1.3,
+                    color: RadarTheme.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // How to film
 // ---------------------------------------------------------------------------
 
@@ -604,28 +772,21 @@ class HowToFilmPanel extends StatelessWidget {
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           initiallyExpanded: initiallyExpanded,
+          dense: true,
+          visualDensity: const VisualDensity(vertical: -2),
           tilePadding: const EdgeInsets.symmetric(horizontal: 12),
           childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           iconColor: RadarTheme.radar,
           collapsedIconColor: RadarTheme.textDim,
           leading: Icon(Icons.movie_filter_outlined,
-              size: 19, color: RadarTheme.cyanDeep),
+              size: 18, color: RadarTheme.cyanDeep),
           title: Text(
             'How to film',
             style: RadarType.heading(
-              16,
+              14.5,
               weight: FontWeight.w600,
               color: RadarTheme.textPrimary,
               tracking: 0.4,
-            ),
-          ),
-          subtitle: Text(
-            'Checklist + 3-step guide for scout-ready footage',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: RadarType.bodySm.copyWith(
-              fontSize: 9.5,
-              color: RadarTheme.textDim,
             ),
           ),
           children: [
@@ -1069,7 +1230,7 @@ class _RecordStep extends StatelessWidget {
     final ready = clip != null && !done;
     return _StepCard(
       index: 2,
-      title: 'Record the session',
+      title: 'Record or stream video',
       caption: 'Live camera · timestamp + GPS tagged automatically',
       done: done,
       child: Column(
@@ -1404,7 +1565,7 @@ class _UploadStepState extends State<_UploadStep> {
     final locked = done || uploading;
     return _StepCard(
       index: 3,
-      title: 'Upload footage',
+      title: 'Upload clip',
       caption: 'Recorded clip → Pi storage → scout preview',
       done: done,
       child: Column(
@@ -1686,7 +1847,7 @@ class _PaymentStep extends StatelessWidget {
   Widget build(BuildContext context) {
     return _StepCard(
       index: 4,
-      title: 'Request payment',
+      title: 'Claim bounty / escrow payout in Pi',
       caption: 'Scout approves in the Review tab • Pi escrow releases',
       done: paid,
       child: Column(
