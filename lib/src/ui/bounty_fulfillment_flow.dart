@@ -70,6 +70,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   static const _geofenceMeters = 150.0;
 
   final Set<int> _done = {};
+  final GlobalKey<_UploadStepState> _uploadKey = GlobalKey<_UploadStepState>();
   int _active = 1;
   bool _locating = false;
   bool _busy = false;
@@ -78,6 +79,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   Timer? _ticker;
   Timer? _progressTimer;
   int _seconds = 0;
+  String? _gpsFeedback;
 
   // Real camera recording state (web getUserMedia + MediaRecorder).
   CameraRecorder? _camera;
@@ -151,8 +153,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                         key: const ValueKey('gps'),
                         bounty: b,
                         done: _done.contains(1),
-                        locating: _locating,
-                        onConfirm: _confirmGps,
+                        feedback: _gpsFeedback,
                       ),
                     2 => _RecordStep(
                         key: const ValueKey('record'),
@@ -171,13 +172,14 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                         onFinish: _finishRecording,
                       ),
                     3 => _UploadStep(
-                        key: const ValueKey('upload'),
+                        key: _uploadKey,
                         bounty: b,
                         done: _done.contains(3),
                         uploading: _uploading,
                         progress: _uploadProgress,
                         recording: _clip,
                         onUpload: _upload,
+                        onChanged: _onUploadFormChanged,
                       ),
                     _ => _PaymentStep(
                         key: const ValueKey('pay'),
@@ -197,9 +199,181 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
               ],
             ),
           ),
+          _ActionBar(
+            action: _primaryAction(),
+            gateReason: _gateReason(),
+            secondaryLabel:
+                (_active == 2 && !_done.contains(2) && !_recording)
+                    ? 'Choose video file'
+                    : null,
+            secondaryIcon: Icons.folder_open,
+            onSecondary: _cameraBusy ? null : _pickClip,
+          ),
         ],
       ),
     );
+  }
+
+  void _onUploadFormChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Always-available bottom CTA: it either performs the current step or
+  /// explains why the step is still gated. It is never a silent no-op.
+  ({String label, IconData icon, VoidCallback? onPressed}) _primaryAction() {
+    switch (_active) {
+      case 1:
+        if (_done.contains(1)) {
+          return (
+            label: 'Continue to recording',
+            icon: Icons.videocam_outlined,
+            onPressed: () => setState(() => _active = 2),
+          );
+        }
+        if (_locating) {
+          return (
+            label: 'Locating…',
+            icon: Icons.my_location,
+            onPressed: null,
+          );
+        }
+        if (b.venueLatitude == null || b.venueLongitude == null) {
+          return (
+            label: 'Continue to recording',
+            icon: Icons.videocam_outlined,
+            onPressed: () => setState(() {
+              _done.add(1);
+              _active = 2;
+            }),
+          );
+        }
+        return (
+          label: 'Check in on the pitch',
+          icon: Icons.my_location,
+          onPressed: _confirmGps,
+        );
+      case 2:
+        if (_done.contains(2)) {
+          return (
+            label: 'Continue to upload',
+            icon: Icons.cloud_upload_outlined,
+            onPressed: () => setState(() => _active = 3),
+          );
+        }
+        if (_cameraBusy) {
+          return (
+            label: 'Preparing…',
+            icon: Icons.hourglass_empty,
+            onPressed: null,
+          );
+        }
+        if (_clip != null) {
+          return (
+            label: 'Finish recording',
+            icon: Icons.stop_circle_outlined,
+            onPressed: _finishRecording,
+          );
+        }
+        if (_recording) {
+          return (
+            label: 'Stop recording',
+            icon: Icons.stop,
+            onPressed: _toggleRecording,
+          );
+        }
+        if (_camera != null) {
+          return (
+            label: 'Start recording',
+            icon: Icons.fiber_manual_record,
+            onPressed: _toggleRecording,
+          );
+        }
+        return (
+          label: 'Open camera',
+          icon: Icons.videocam,
+          onPressed: _openCamera,
+        );
+      case 3:
+        if (_done.contains(3)) {
+          return (
+            label: 'Continue to claim bounty',
+            icon: Icons.account_balance_wallet_outlined,
+            onPressed: () => setState(() => _active = 4),
+          );
+        }
+        if (_uploading) {
+          return (
+            label: 'Uploading ${(_uploadProgress * 100).round()}%',
+            icon: Icons.sync,
+            onPressed: null,
+          );
+        }
+        final form = _uploadKey.currentState;
+        final ready = _clip != null && (form?.formComplete ?? false);
+        return (
+          label: 'Confirm & upload to Pi storage',
+          icon: Icons.cloud_upload_outlined,
+          onPressed: ready ? () => form?.submitUpload() : null,
+        );
+      default:
+        if (_done.contains(4)) {
+          return (
+            label: 'Open the review room',
+            icon: Icons.verified_outlined,
+            onPressed: () => widget.onOpenReview ?? _openReviewRoom(),
+          );
+        }
+        if (_busy) {
+          return (
+            label: 'Claiming…',
+            icon: Icons.hourglass_empty,
+            onPressed: null,
+          );
+        }
+        return (
+          label: 'Claim bounty',
+          icon: Icons.payment,
+          onPressed: _allDone ? _requestPayment : null,
+        );
+    }
+  }
+
+  /// Concise reason shown right above the CTA when the current step is gated.
+  String? _gateReason() {
+    switch (_active) {
+      case 1:
+        if (!_done.contains(1) &&
+            !_locating &&
+            (b.venueLatitude == null || b.venueLongitude == null)) {
+          return 'The poster has not pinned the pitch — GPS check-in is skipped.';
+        }
+        return null;
+      case 2:
+        if (_done.contains(2) ||
+            _recording ||
+            _clip != null ||
+            _camera != null ||
+            _cameraBusy) {
+          return null;
+        }
+        if (_cameraError != null) {
+          return 'Camera unavailable — choose a video file instead.';
+        }
+        return null;
+      case 3:
+        if (_done.contains(3) || _uploading) return null;
+        if (_clip == null) {
+          return 'Record a clip or choose a video file first.';
+        }
+        final form = _uploadKey.currentState;
+        if (form == null) {
+          return 'Confirm the capture details below before uploading.';
+        }
+        return form.missingReason;
+      default:
+        if (_allDone) return null;
+        return 'Finish GPS check-in, recording and upload first.';
+    }
   }
 
   void _openReviewRoom() {
@@ -214,10 +388,14 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
     final venueLat = b.venueLatitude;
     final venueLon = b.venueLongitude;
     if (venueLat == null || venueLon == null) {
-      _toast('The poster has not pinned the pitch yet — GPS check-in is unavailable.');
+      setState(() => _gpsFeedback =
+          'The poster has not pinned the pitch yet — GPS check-in is unavailable.');
       return;
     }
-    setState(() => _locating = true);
+    setState(() {
+      _locating = true;
+      _gpsFeedback = null;
+    });
     try {
       final here = await LocationService.instance.getCurrent();
       final meters = Geolocator.distanceBetween(
@@ -228,17 +406,23 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
       );
       if (!mounted) return;
       if (meters > _geofenceMeters) {
-        _toast(
-            'You are ${meters.round()} m from the pitch — move within ${_geofenceMeters.round()} m to check in.');
+        final message =
+            'You are ${meters.round()} m from the pitch — move within ${_geofenceMeters.round()} m to check in.';
+        setState(() => _gpsFeedback = message);
+        _toast(message);
         return;
       }
       setState(() {
+        _gpsFeedback = null;
         _done.add(1);
         _active = 2;
       });
       _toast('GPS verified — you are on ${b.venueName ?? b.areaName}');
     } on LocationException catch (e) {
-      if (mounted) _toast(e.reason);
+      if (mounted) {
+        setState(() => _gpsFeedback = e.reason);
+        _toast(e.reason);
+      }
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -904,6 +1088,90 @@ class HowToFilmPanel extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
+// Sticky action bar
+// ---------------------------------------------------------------------------
+
+/// Always-reachable bottom bar: one primary CTA for the active step, a
+/// one-line gate reason when the step cannot run yet, and an optional
+/// secondary fallback action.
+class _ActionBar extends StatelessWidget {
+  const _ActionBar({
+    required this.action,
+    required this.gateReason,
+    required this.secondaryLabel,
+    required this.secondaryIcon,
+    required this.onSecondary,
+  });
+
+  final ({String label, IconData icon, VoidCallback? onPressed}) action;
+  final String? gateReason;
+  final String? secondaryLabel;
+  final IconData secondaryIcon;
+  final VoidCallback? onSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: RadarTheme.panelLowest,
+        border: Border(top: BorderSide(color: RadarTheme.stroke)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (gateReason != null) ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.info_outline,
+                        size: 14, color: RadarTheme.goldBright),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        gateReason!,
+                        key: const Key('bounty-gate-reason'),
+                        style: RadarType.bodySm.copyWith(
+                          fontSize: 10.5,
+                          height: 1.3,
+                          color: RadarTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+              RadarPrimaryButton(
+                key: const Key('bounty-primary-cta'),
+                label: action.label,
+                icon: action.icon,
+                onPressed: action.onPressed,
+              ),
+              if (secondaryLabel != null) ...[
+                const SizedBox(height: 8),
+                RadarGhostButton(
+                  key: const Key('bounty-secondary-cta'),
+                  label: secondaryLabel!,
+                  icon: secondaryIcon,
+                  height: 40,
+                  tone: RadarGhostTone.cyan,
+                  onPressed: onSecondary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Chrome
 // ---------------------------------------------------------------------------
 
@@ -1107,14 +1375,12 @@ class _GpsStep extends StatelessWidget {
     super.key,
     required this.bounty,
     required this.done,
-    required this.locating,
-    required this.onConfirm,
+    required this.feedback,
   });
 
   final StreamBounty bounty;
   final bool done;
-  final bool locating;
-  final VoidCallback onConfirm;
+  final String? feedback;
 
   @override
   Widget build(BuildContext context) {
@@ -1191,16 +1457,37 @@ class _GpsStep extends StatelessWidget {
             label: 'Requested tape',
             value: '${bounty.durationMinutes} min uncut',
           ),
-          const SizedBox(height: 10),
-          RadarPrimaryButton(
-            label: done
-                ? 'GPS verified'
-                : locating
-                    ? 'Locating…'
-                    : 'Check in on the pitch',
-            icon: done ? Icons.check_circle : Icons.my_location,
-            onPressed: (done || locating) ? null : onConfirm,
-          ),
+          if (feedback != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: RadarTheme.alert.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(RadarRadius.card),
+                border:
+                    Border.all(color: RadarTheme.alert.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.location_off_outlined,
+                      size: 15, color: RadarTheme.goldBright),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      feedback!,
+                      style: RadarType.bodySm.copyWith(
+                        fontSize: 10.5,
+                        height: 1.35,
+                        color: RadarTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1423,79 +1710,25 @@ class _RecordStep extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: RadarGhostButton(
-                    label: 'Re-record',
-                    icon: Icons.refresh,
-                    height: 42,
-                    tone: RadarGhostTone.cyan,
-                    onPressed: onReset,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: RadarPrimaryButton(
-                    label: 'Finish recording',
-                    icon: Icons.stop_circle_outlined,
-                    height: 42,
-                    compactLabel: true,
-                    onPressed: onFinish,
-                  ),
-                ),
-              ],
+            RadarGhostButton(
+              label: 'Re-record',
+              icon: Icons.refresh,
+              height: 40,
+              tone: RadarGhostTone.cyan,
+              onPressed: onReset,
             ),
-          ] else ...[
-            Row(
-              children: [
-                Expanded(
-                  child: RadarPrimaryButton(
-                    label: cameraBusy
-                        ? 'Preparing…'
-                        : (livePreview
-                            ? (recording
-                                ? 'Stop recording'
-                                : 'Start recording')
-                            : 'Open camera'),
-                    icon: cameraBusy
-                        ? Icons.hourglass_empty
-                        : (livePreview
-                            ? (recording
-                                ? Icons.stop
-                                : Icons.fiber_manual_record)
-                            : Icons.videocam),
-                    height: 42,
-                    compactLabel: true,
-                    onPressed: cameraBusy
-                        ? null
-                        : (livePreview ? onToggle : onStartCamera),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: RadarGhostButton(
-                    label: 'Choose video file',
-                    icon: Icons.folder_open,
-                    height: 42,
-                    tone: RadarGhostTone.cyan,
-                    onPressed: cameraBusy || recording ? null : onPickFile,
-                  ),
-                ),
-              ],
-            ),
-            if (livePreview && !recording) ...[
-              const SizedBox(height: 6),
-              Text(
-                'The camera stays on this device until you finish. Five '
-                'seconds minimum.',
-                textAlign: TextAlign.center,
-                style: RadarType.bodySm.copyWith(
-                  fontSize: 9.5,
-                  color: RadarTheme.textDim,
-                ),
+          ] else if (livePreview && !recording) ...[
+            const SizedBox(height: 6),
+            Text(
+              'The camera stays on this device until you finish. Five '
+              'seconds minimum. If the camera is blocked, use Choose video '
+              'file below.',
+              textAlign: TextAlign.center,
+              style: RadarType.bodySm.copyWith(
+                fontSize: 9.5,
+                color: RadarTheme.textDim,
               ),
-            ],
+            ),
           ],
         ],
       ),
@@ -1512,6 +1745,7 @@ class _UploadStep extends StatefulWidget {
     required this.progress,
     required this.recording,
     required this.onUpload,
+    required this.onChanged,
   });
 
   final StreamBounty bounty;
@@ -1524,6 +1758,7 @@ class _UploadStep extends StatefulWidget {
     String jerseyNumber,
     String matchPeriod,
   ) onUpload;
+  final VoidCallback onChanged;
 
   @override
   State<_UploadStep> createState() => _UploadStepState();
@@ -1551,6 +1786,9 @@ class _UploadStepState extends State<_UploadStep> {
     _jerseyNumber =
         TextEditingController(text: widget.bounty.jerseyNumber ?? '');
     _matchPeriod = widget.bounty.matchPeriod;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onChanged();
+    });
   }
 
   @override
@@ -1560,11 +1798,30 @@ class _UploadStepState extends State<_UploadStep> {
     super.dispose();
   }
 
-  bool get _complete =>
-      _jerseyColor.text.trim().isNotEmpty &&
-      _jerseyNumber.text.trim().isNotEmpty &&
-      (_matchPeriod ?? '').trim().isNotEmpty &&
-      _confirmed;
+  String? get missingReason {
+    if (_jerseyColor.text.trim().isEmpty ||
+        _jerseyNumber.text.trim().isEmpty ||
+        (_matchPeriod ?? '').trim().isEmpty) {
+      return 'Enter jersey color, jersey number and match period.';
+    }
+    if (!_confirmed) {
+      return 'Tick the box to confirm the clip details.';
+    }
+    return null;
+  }
+
+  bool get formComplete => missingReason == null;
+
+  bool get _complete => formComplete;
+
+  void submitUpload() {
+    if (!_complete || widget.done || widget.uploading) return;
+    widget.onUpload(
+      _jerseyColor.text.trim(),
+      _jerseyNumber.text.trim(),
+      _matchPeriod!.trim(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1688,7 +1945,10 @@ class _UploadStepState extends State<_UploadStep> {
                         controller: _jerseyColor,
                         enabled: !locked,
                         textCapitalization: TextCapitalization.words,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) {
+                          setState(() {});
+                          widget.onChanged();
+                        },
                         style: RadarType.bodySm.copyWith(
                           fontSize: 11.5,
                           color: RadarTheme.textPrimary,
@@ -1707,7 +1967,10 @@ class _UploadStepState extends State<_UploadStep> {
                         controller: _jerseyNumber,
                         enabled: !locked,
                         keyboardType: TextInputType.number,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) {
+                          setState(() {});
+                          widget.onChanged();
+                        },
                         style: RadarType.bodySm.copyWith(
                           fontSize: 11.5,
                           color: RadarTheme.textPrimary,
@@ -1747,7 +2010,10 @@ class _UploadStepState extends State<_UploadStep> {
                   ],
                   onChanged: locked
                       ? null
-                      : (value) => setState(() => _matchPeriod = value),
+                      : (value) {
+                          setState(() => _matchPeriod = value);
+                          widget.onChanged();
+                        },
                 ),
                 const SizedBox(height: 6),
                 Row(
@@ -1760,8 +2026,10 @@ class _UploadStepState extends State<_UploadStep> {
                         value: _confirmed,
                         onChanged: locked
                             ? null
-                            : (value) => setState(
-                                () => _confirmed = value ?? false),
+                            : (value) {
+                                setState(() => _confirmed = value ?? false);
+                                widget.onChanged();
+                              },
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -1769,8 +2037,10 @@ class _UploadStepState extends State<_UploadStep> {
                       child: GestureDetector(
                         onTap: locked
                             ? null
-                            : () => setState(
-                                () => _confirmed = !_confirmed),
+                            : () {
+                                setState(() => _confirmed = !_confirmed);
+                                widget.onChanged();
+                              },
                         child: Text(
                           'I confirm the jersey color/number and match period '
                           'match this clip.',
@@ -1812,26 +2082,6 @@ class _UploadStepState extends State<_UploadStep> {
               const Spacer(),
               RadarCaps('PI STORAGE', size: 7.5),
             ],
-          ),
-          const SizedBox(height: 10),
-          RadarPrimaryButton(
-            label: done
-                ? 'Footage delivered'
-                : (uploading
-                    ? 'Uploading…'
-                    : (_complete
-                        ? 'Confirm & upload to Pi storage'
-                        : 'Confirm capture details first')),
-            icon: done
-                ? Icons.check_circle
-                : (uploading ? Icons.sync : Icons.cloud_upload_outlined),
-            onPressed: done || uploading || !_complete
-                ? null
-                : () => widget.onUpload(
-                      _jerseyColor.text.trim(),
-                      _jerseyNumber.text.trim(),
-                      _matchPeriod!.trim(),
-                    ),
           ),
         ],
       ),
@@ -1937,14 +2187,6 @@ class _PaymentStep extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          RadarPrimaryButton(
-            label: paid
-                ? 'Payment requested'
-                : (ready ? 'Request payment' : 'Finish the first three steps'),
-            icon: paid ? Icons.check_circle : Icons.payment,
-            onPressed: ready && !paid && !busy ? onRequest : null,
-          ),
-          const SizedBox(height: 7),
           RadarGhostButton(
             label: 'Open the review room',
             icon: Icons.verified_outlined,
