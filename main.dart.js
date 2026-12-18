@@ -41890,7 +41890,7 @@ aMm(a,b,c){var s,r,q,p,o,n,m,l=this.azc(c.c)
 for(s=l.length,r=A.a9(a).i("aL<1>"),q=r.i("I.E"),p=0;p<s;++p){o=A.a2(new A.aL(a,new A.asb(l[p],b),r),q)
 if(o.length!==0)return B.b.ga8(this.a4F(o,b))}n=this.a4F(a,b)
 if(n.length===1)return B.b.ga8(n)
-for(p=0;p<7;++p){m=A.bDb(n,new A.asc(B.a26[p]))
+for(p=0;p<7;++p){m=A.bDb(n,new A.asc(B.a25[p]))
 if(m!=null)return m}return B.b.ga8(n)},
 azc(a){var s,r,q
 if(B.mX.aQ(a)){s=B.mX.h(0,a)
@@ -65804,7 +65804,7 @@ A.b7h.prototype={
 $2(a,b){return this.a.D$.cQ(a,this.b)},
 $S:25}
 A.a7N.prototype={
-gPe(){return B.a25},
+gPe(){return B.a24},
 VF(a){var s
 switch(a.a){case 0:s=this.d.b
 break
@@ -132190,7 +132190,7 @@ case 3:s=new A.UU(i,h.p(0,3),m.Q,m.as,m.db,m.gaQb(),B.aoI)
 break
 default:s=new A.acS(i,k.a!==B.ix,h.p(0,4),h.adS(B.ze),m.z,m.gaLq(),new A.aTo(a),B.aoF)
 break}r=t.p
-return A.dy(l,j.b,A.X(A.a([new A.aaH(i,new A.aTp(a),l),new A.ah3(B.a4b,B.a23,B.a31,h,g,new A.aTq(m),l),A.a6(A.ey(A.a([new A.a7l(i,l),B.G,B.Wo,B.G,A.alH(s,B.pC,A.bgd(),B.ag,A.bge()),B.bo,new A.a9C(m.a.d,l)],r),l,B.xg,l,B.Q,!1),1)],r),B.i,B.f,B.h,0,B.l),l)},
+return A.dy(l,j.b,A.X(A.a([new A.aaH(i,new A.aTp(a),l),new A.ah3(B.a4b,B.a26,B.a31,h,g,new A.aTq(m),l),A.a6(A.ey(A.a([new A.a7l(i,l),B.G,B.Wo,B.G,A.alH(s,B.pC,A.bgd(),B.ag,A.bge()),B.bo,new A.a9C(m.a.d,l)],r),l,B.xg,l,B.Q,!1),1)],r),B.i,B.f,B.h,0,B.l),l)},
 H6(){var s=0,r=A.t(t.H),q,p=2,o=[],n=[],m=this,l,k,j,i,h,g,f,e,d,c
 var $async$H6=A.o(function(a,b){if(a===1){o.push(b)
 s=p}for(;;)switch(s){case 0:f=m.a.d
@@ -139320,7 +139320,7 @@ for(q=this.e,p=0;p<4;++p){o=p===q
 n=$.c
 m=o?n.f:n.e
 l=new A.aO(4,4)
-k=B.a24[p]
+k=B.a23[p]
 j=o?n.Q:n.x
 j=A.h(k.a,h,h,h,h,new A.z(!0,j,h,"Barlow Condensed",h,h,14,B.W,h,h,h,h,h,h,h,h,h,h,h,h,h,h,h,h,h,h),h,h,h)
 n=A.h(k.b,1,B.r,h,h,B.N.bR(n.y,9),h,h,h)
@@ -147311,17 +147311,17 @@ B.TU=new A.aQ(36e8)
 B.Tv=new A.aQ(108e8)
 B.TQ=new A.aQ(288e8)
 B.a22=s([B.TU,B.pE,B.Tv,B.wS,B.TQ],A.aw("F<aQ>"))
-B.a23=s(["Geofenced pitch lock","Uncut high-FPS tape","Direct Pi sync","Escrow released"],t.s)
 B.a9Y=new A.a3("14'","Goal (solo dribble)")
 B.aa6=new A.a3("22'","Explosive transition")
 B.aax=new A.a3("31'","Key assist (cross)")
 B.a9W=new A.a3("41'","Foul drawn (D-box)")
-B.a24=s([B.a9Y,B.aa6,B.aax,B.a9W],A.aw("F<+(n,n)>"))
+B.a23=s([B.a9Y,B.aa6,B.aax,B.a9W],A.aw("F<+(n,n)>"))
 B.cB=new A.oL(0,"label")
 B.ci=new A.oL(1,"avatar")
 B.e4=new A.oL(2,"deleteIcon")
-B.a25=s([B.cB,B.ci,B.e4],A.aw("F<oL>"))
-B.a26=s(["Noto Color Emoji","Noto Sans Symbols","Noto Sans SC","Noto Sans TC","Noto Sans HK","Noto Sans JP","Noto Sans KR"],t.s)
+B.a24=s([B.cB,B.ci,B.e4],A.aw("F<oL>"))
+B.a25=s(["Noto Color Emoji","Noto Sans Symbols","Noto Sans SC","Noto Sans TC","Noto Sans HK","Noto Sans JP","Noto Sans KR"],t.s)
+B.a26=s(["Geofenced pitch lock","Record or stream","Upload clip","Escrow payout in Pi"],t.s)
 B.a27=s([B.cF,B.lz,B.lA,B.wx],A.aw("F<mk>"))
 B.LS=new A.bP(0,0)
 B.LW=new A.bP(1,0)
