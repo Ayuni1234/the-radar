@@ -46,9 +46,9 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   ];
   static const _subtitles = [
     'Geofenced pitch lock',
-    'Uncut high-FPS tape',
-    'Direct Pi sync',
-    'Escrow released',
+    'Record or stream',
+    'Upload clip',
+    'Escrow payout in Pi',
   ];
   static const _icons = [
     Icons.my_location,
