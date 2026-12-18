@@ -20,7 +20,9 @@ in which files were changed:
    added or updated and why. Follow the repo's existing commit style.
 3. **Push to Main** — `git push origin main`. This triggers the GitHub
    Actions workflow (`Build & Deploy Web`): flutter analyze → test gate →
-   Supabase `db push` (pending migrations) → `flutter build web` → publish
+   Supabase migration check (fails if a local migration is not applied
+   remotely; run `npx supabase db push` locally first because CI runners
+   cannot reach the database over IPv6) → `flutter build web` → publish
    to GitHub Pages → live on the Pi link within ~5 minutes.
 4. **Remind the User** — once the push is complete (and ideally once the
    `web-deploy` branch shows the new `deploy: <sha>` commit), remind them to

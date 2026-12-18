@@ -2,6 +2,7 @@ name: Build & Deploy Web
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,16 +22,41 @@ jobs:
       # see dart_test.yaml for why).
       - name: Test
         run: flutter test --exclude-tags=golden-capture
-      # Apply pending Supabase migrations (PitchMarket tables today, future
-      # releases as they land in supabase/migrations) before publishing, so
-      # the app never ships ahead of its schema. Skipped when the token
-      # secret isn't configured. `yes |` defuses the interactive confirm
-      # (non-TTY runs auto-accept, belt-and-suspenders for CLI updates).
-      - name: Apply Supabase migrations
+      # Verify every local migration is applied remotely before publishing,
+      # so the app never ships ahead of its schema. Skipped when the token
+      # secret isn't configured.
+      # `supabase db push` cannot run on GitHub runners: db.<ref>.supabase.co
+      # is IPv6-only and the runners have no IPv6 route. The Management API
+      # lists applied versions over HTTPS; apply pending migrations locally
+      # with `npx supabase db push` first, then re-run this workflow.
+      - name: Verify Supabase migrations are applied
         if: env.SUPABASE_TOKEN_SET == 'true'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: yes | npx --yes supabase db push --project-ref wmadurjharulfyyzzyes
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, sys, urllib.request
+          ref = "wmadurjharulfyyzzyes"
+          token = os.environ["SUPABASE_ACCESS_TOKEN"]
+          req = urllib.request.Request(
+              f"https://api.supabase.com/v1/projects/{ref}/database/migrations",
+              headers={"Authorization": f"Bearer {token}"},
+          )
+          with urllib.request.urlopen(req) as res:
+              applied = {m["version"] for m in json.load(res)}
+          local = {}
+          for path in sorted(glob.glob("supabase/migrations/*.sql")):
+              base = os.path.basename(path)
+              local[base.split("_", 1)[0]] = base
+          missing = [local[v] for v in sorted(local) if v not in applied]
+          if missing:
+              sys.exit(
+                  "Pending migrations not applied: "
+                  + ", ".join(missing)
+                  + ". Run `npx supabase db push` locally, then re-run this workflow."
+              )
+          print(f"Supabase migrations in sync ({len(local)} applied).")
+          PY
       - run: flutter build web --release --wasm --base-href "/the-radar/" --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
       # A service worker from an older bundle outlives a deploy and keeps
       # serving its precached index.html against the freshly published wasm;
