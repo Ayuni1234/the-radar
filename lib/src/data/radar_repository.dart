@@ -37,6 +37,13 @@ class RadarRepository {
 
   bool get _live => SupabaseConfig.available;
 
+  /// Stream bounties follow the signed-in session: real Pi sign-in carries a
+  /// Supabase session and hits the live table, while the local demo sign-in
+  /// has no Supabase session and stays on the in-memory demo seed even when
+  /// the build has Supabase credentials configured.
+  bool get _liveBounties =>
+      _live && SupabaseConfig.auth.currentSession != null;
+
   /// Applies [_writeTimeout] to a Supabase request. On expiry the returned
   /// future completes with the error object below, which
   /// [_publishFailureReason] classifies as a transport failure (queueable).
@@ -951,7 +958,7 @@ class RadarRepository {
 
   /// All visible stream bounties (gig board), newest first.
   Future<List<StreamBounty>> fetchStreamBounties() async {
-    if (!_live) return List.of(DemoSeed.streamBounties);
+    if (!_liveBounties) return List.of(DemoSeed.streamBounties);
     try {
       final res = await SupabaseConfig.client
           .from('stream_bounties')
@@ -968,7 +975,7 @@ class RadarRepository {
   /// Creates a bounty row. The poster then funds it with a Pi U2A payment
   /// (product `stream_bounty_funding`, reference_id = bounty id).
   Future<StreamBounty?> createStreamBounty(StreamBounty bounty) async {
-    if (!_live) {
+    if (!_liveBounties) {
       DemoSeed.streamBounties.insert(0, bounty);
       return bounty;
     }
@@ -1008,7 +1015,7 @@ class RadarRepository {
   /// Client-side status edit. Most transitions go through dedicated RPCs or
   /// edge functions; this is the thin update used for assign/start/finish.
   Future<bool> updateBounty(String id, Map<String, Object?> patch) async {
-    if (!_live) {
+    if (!_liveBounties) {
       for (var i = 0; i < DemoSeed.streamBounties.length; i++) {
         if (DemoSeed.streamBounties[i].id == id) {
           final b = DemoSeed.streamBounties[i];
@@ -1061,7 +1068,7 @@ class RadarRepository {
   /// Poster-only escrow release through the `release_bounty` SECURITY
   /// DEFINER RPC. Returns true when the bounty flipped to completed.
   Future<bool> releaseBounty(String bountyId) async {
-    if (!_live) {
+    if (!_liveBounties) {
       for (var i = 0; i < DemoSeed.streamBounties.length; i++) {
         final b = DemoSeed.streamBounties[i];
         if (b.id == bountyId && (b.status == 'live' || b.status == 'disputed')) {
@@ -1086,7 +1093,7 @@ class RadarRepository {
   /// the `bounty-payout` edge function (idempotent — safe to re-invoke).
   /// Returns the payout payment id, or null on failure.
   Future<String?> triggerBountyPayout(String bountyId) async {
-    if (!_live) return 'demo-payout-$bountyId';
+    if (!_liveBounties) return 'demo-payout-$bountyId';
     try {
       final res = await SupabaseConfig.functions.invoke(
         'bounty-payout',

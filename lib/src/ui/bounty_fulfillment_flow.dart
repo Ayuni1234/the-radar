@@ -447,7 +447,11 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
     try {
       var url = _uploadedUrl;
       if (url == null) {
-        if (SupabaseConfig.available) {
+        // Demo sessions have no Supabase auth session — keep the clip on a
+        // local object URL instead of attempting an authenticated upload.
+        final liveUpload = SupabaseConfig.available &&
+            SupabaseConfig.auth.currentSession != null;
+        if (liveUpload) {
           final ext = clip.extension.isEmpty ? 'webm' : clip.extension;
           final safeId = b.id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
           final picked = PickedMedia(
