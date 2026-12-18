@@ -132277,10 +132277,10 @@ s=r.cx
 r.cx=null
 if(s!=null)s.l()
 r.am()},
-t(a){var s,r,q,p,o,n,m=this,l=null,k=m.gbA().aM($.At(),t.pp),j=$.c,i=m.a.d,h=m.w,g=m.y
-switch(g){case 1:s=new A.aam(i,h.n(0,1),m.CW,B.aoC)
+t(a){var s,r,q,p,o,n,m=this,l=null,k=m.gbA().aM($.At(),t.pp),j=$.c,i=m.aKv(),h=m.ayE(),g=m.y===2&&!m.w.n(0,2)&&!m.dx?"Choose video file":l,f=m.cy?l:m.gaK6(),e=m.a.d,d=m.w,c=m.y
+switch(c){case 1:s=new A.aam(e,d.n(0,1),m.CW,B.aoC)
 break
-case 2:s=h.n(0,2)
+case 2:s=d.n(0,2)
 r=m.ch
 q=m.dx
 p=m.cy
@@ -132289,22 +132289,17 @@ n=m.cx==null?l:B.Wr
 n=new A.aej(s,r,q,p,o,n,m.dy,m.gaLC(),B.aoL)
 s=n
 break
-case 3:s=new A.UV(i,h.n(0,3),m.as,m.at,m.dy,m.gaQi(),m.gaIw(),m.x)
+case 3:s=new A.UV(e,d.n(0,3),m.as,m.at,m.dy,m.gaQi(),m.gaIw(),m.x)
 break
-default:s=h.n(0,4)
+default:s=d.n(0,4)
 r=m.fx
 q=m.fy
 p=m.go
-h.Ku(B.my)
-p=new A.acV(i,k.a!==B.ix,s,r,q,p,new A.aTG(m),B.aoJ)
+d.Ku(B.my)
+p=new A.acV(e,k.a!==B.ix,s,r,q,p,new A.aTG(m),B.aoJ)
 s=p
 break}r=t.p
-s=A.a6(A.ey(A.a([new A.a7o(i,l),B.G,B.Wq,B.G,A.alJ(s,B.pD,A.bgy(),B.ag,A.bgz()),B.bo,new A.a9F(m.a.d,l)],r),l,B.xk,l,B.Q,!1),1)
-q=m.aKv()
-p=m.ayE()
-o=m.y===2&&!h.n(0,2)&&!m.dx?"Choose video file":l
-n=m.cy?l:m.gaK6()
-return A.dy(l,j.b,A.X(A.a([new A.aaK(i,new A.aTH(a),l),new A.ah6(B.a4d,B.a28,B.a33,h,g,new A.aTI(m),l),s,new A.a6o(q,p,o,B.WX,n,l)],r),B.i,B.f,B.h,0,B.l),l)},
+return A.dy(l,j.b,A.X(A.a([new A.aaK(e,new A.aTH(a),l),new A.ah6(B.a4d,B.a28,B.a33,d,c,new A.aTI(m),l),A.a6(A.ey(A.a([new A.a7o(e,l),B.G,B.Wq,B.G,A.alJ(s,B.pD,A.bgy(),B.ag,A.bgz()),B.bo,new A.a9F(m.a.d,l)],r),l,B.xk,l,B.Q,!1),1)],r),B.i,B.f,B.h,0,B.l),new A.a6o(i,h,g,B.WX,f,l))},
 aIx(){if(this.c!=null)this.G(new A.aT4())},
 aKv(){var s,r,q,p,o,n=this,m="Continue to recording",l=null
 switch(n.y){case 1:if(n.w.n(0,1))return new A.hN(B.dP,m,new A.aTi(n))
