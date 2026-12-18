@@ -162,8 +162,8 @@ class MediaUploadService {
   /// storage backend to upload to — the caller posts caption-only, so the
   /// picker is not even opened); every failure surfaces as
   /// [MediaUploadException].
-  Future<PickedMedia?> pick({bool video = true}) async {
-    if (!SupabaseConfig.available) {
+  Future<PickedMedia?> pick({bool video = true, bool allowOffline = false}) async {
+    if (!SupabaseConfig.available && !allowOffline) {
       // Demo mode: keep the post local-only (no storage backend).
       debugPrint('[Media] demo mode — skipping media pick');
       return null;

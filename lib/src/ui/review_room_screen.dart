@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/device_video_surface.dart';
 import '../models/stream_bounty.dart';
 import '../models/user_profile.dart';
 import '../state/auth_controller.dart';
@@ -131,13 +132,24 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
       children: [
         _MissionHeader(bounty: b),
         const SizedBox(height: 12),
-        _PlayerViewport(
-          bounty: b,
-          playing: _playing,
-          progress: progress,
-          stamp: stamp,
-          onPlay: () => setState(() => _playing = !_playing),
-        ),
+        if (b.streamUrl != null && b.streamUrl!.isNotEmpty)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(RadarRadius.sheet),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: deviceVideoSurface(
+                DeviceVideoSurfaceSpec(url: b.streamUrl!),
+              ),
+            ),
+          )
+        else
+          _PlayerViewport(
+            bounty: b,
+            playing: _playing,
+            progress: progress,
+            stamp: stamp,
+            onPlay: () => setState(() => _playing = !_playing),
+          ),
         const SizedBox(height: 12),
         _Scrubber(
           progress: progress,

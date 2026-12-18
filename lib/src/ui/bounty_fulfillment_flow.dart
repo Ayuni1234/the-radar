@@ -1,14 +1,18 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 
+import '../data/camera_recorder.dart';
 import '../data/location_service.dart';
+import '../data/media_upload_service.dart';
 import '../models/stream_bounty.dart';
 import '../pi/pi_service.dart' show PiPaymentPhase;
 import '../state/radar_providers.dart';
+import '../supabase/supabase_config.dart';
 import 'design/radar_design.dart';
 import 'radar_theme.dart';
 
@@ -63,7 +67,16 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   bool _uploading = false;
   double _uploadProgress = 0;
   Timer? _ticker;
+  Timer? _progressTimer;
   int _seconds = 0;
+
+  // Real camera recording state (web getUserMedia + MediaRecorder).
+  CameraRecorder? _camera;
+  bool _cameraBusy = false;
+  String? _cameraError;
+  bool _recording = false;
+  CameraRecording? _clip;
+  String? _uploadedUrl;
 
   StreamBounty get b => widget.bounty;
 
@@ -83,6 +96,10 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _progressTimer?.cancel();
+    final cam = _camera;
+    _camera = null;
+    unawaited(cam?.dispose());
     super.dispose();
   }
 
@@ -129,8 +146,15 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                         bounty: b,
                         done: _done.contains(2),
                         seconds: _seconds,
-                        recording: _ticker != null,
+                        recording: _recording,
+                        cameraBusy: _cameraBusy,
+                        cameraError: _cameraError,
+                        preview: _camera?.buildPreview(),
+                        clip: _clip,
+                        onStartCamera: _openCamera,
+                        onPickFile: _pickClip,
                         onToggle: _toggleRecording,
+                        onReset: _resetClip,
                         onFinish: _finishRecording,
                       ),
                     3 => _UploadStep(
@@ -139,6 +163,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                         done: _done.contains(3),
                         uploading: _uploading,
                         progress: _uploadProgress,
+                        recording: _clip,
                         onUpload: _upload,
                       ),
                     _ => _PaymentStep(
@@ -199,54 +224,278 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
     }
   }
 
-  void _toggleRecording() {
-    if (_done.contains(2)) return;
+  Future<void> _openCamera() async {
+    if (_cameraBusy || _camera != null || _done.contains(2)) return;
     setState(() {
-      if (_ticker == null) {
+      _cameraBusy = true;
+      _cameraError = null;
+    });
+    final cam = createCameraRecorder();
+    try {
+      await cam.openPreview();
+      if (!mounted) {
+        await cam.dispose();
+        return;
+      }
+      setState(() {
+        _camera = cam;
+        _cameraBusy = false;
+      });
+    } on CameraException catch (e) {
+      await cam.dispose();
+      if (!mounted) return;
+      setState(() {
+        _cameraBusy = false;
+        _cameraError = e.reason;
+      });
+    } catch (_) {
+      await cam.dispose();
+      if (!mounted) return;
+      setState(() {
+        _cameraBusy = false;
+        _cameraError =
+            'Could not start the camera — choose a video file instead.';
+      });
+    }
+  }
+
+  Future<void> _pickClip() async {
+    if (_cameraBusy || _done.contains(2) || _recording) return;
+    setState(() {
+      _cameraBusy = true;
+      _cameraError = null;
+    });
+    try {
+      final picked = await MediaUploadService.instance
+          .pick(video: true, allowOffline: true);
+      if (!mounted) return;
+      if (picked == null) {
+        setState(() => _cameraBusy = false);
+        return;
+      }
+      final ext = (picked.file.extension ?? 'mp4').toLowerCase();
+      final clip = CameraRecording(
+        bytes: picked.bytes,
+        mimeType: _mimeForExtension(ext),
+        extension: ext,
+        durationSeconds: picked.durationSeconds ?? 1,
+        posterBytes: picked.previewBytes,
+      );
+      final cam = _camera;
+      _camera = null;
+      await cam?.dispose();
+      if (!mounted) return;
+      setState(() {
+        _cameraBusy = false;
+        _recording = false;
+        _seconds = clip.durationSeconds;
+        _clip = clip;
+        _done.add(2);
+        _active = 3;
+      });
+      _toast('Tape locked — ${_clock(clip.durationSeconds)} of footage');
+    } on MediaUploadException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _cameraBusy = false;
+        _cameraError = e.reason;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _cameraBusy = false;
+        _cameraError = 'Could not prepare that video — try another file.';
+      });
+    }
+  }
+
+  Future<void> _toggleRecording() async {
+    if (_done.contains(2) || _cameraBusy) return;
+    final cam = _camera;
+    if (cam == null) {
+      await _openCamera();
+      return;
+    }
+    if (!_recording) {
+      setState(() {
+        _clip = null;
+        _uploadedUrl = null;
+        _cameraError = null;
         _seconds = 0;
+      });
+      try {
+        await cam.startRecording();
+      } on CameraException catch (e) {
+        if (mounted) setState(() => _cameraError = e.reason);
+        return;
+      } catch (_) {
+        if (mounted) {
+          setState(
+              () => _cameraError = 'Recording could not start — try again.');
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _recording = true;
+        _ticker?.cancel();
         _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
           if (!mounted) return;
           setState(() => _seconds++);
+          if (_seconds >= maxVideoDuration.inSeconds) {
+            unawaited(_stopRecording());
+          }
         });
-      } else {
-        _ticker?.cancel();
-        _ticker = null;
+      });
+    } else {
+      await _stopRecording();
+    }
+  }
+
+  Future<void> _stopRecording() async {
+    if (!_recording) return;
+    final cam = _camera;
+    _ticker?.cancel();
+    _ticker = null;
+    setState(() => _recording = false);
+    if (cam == null) return;
+    try {
+      final clip = await cam.stopRecording();
+      if (!mounted) return;
+      if (clip == null || clip.bytes.isEmpty) {
+        _toast('No video was captured — try recording again.');
+        return;
       }
+      setState(() {
+        _clip = clip;
+        _seconds = clip.durationSeconds;
+      });
+      _toast('Clip recorded — ${_clock(clip.durationSeconds)}');
+    } on CameraException catch (e) {
+      if (mounted) _toast(e.reason);
+    } catch (_) {
+      if (mounted) _toast('Recording could not be saved — try again.');
+    }
+  }
+
+  void _resetClip() {
+    if (_recording) return;
+    setState(() {
+      _clip = null;
+      _uploadedUrl = null;
+      _seconds = 0;
+      _cameraError = null;
     });
   }
 
   void _finishRecording() {
-    if (_seconds < 5) {
-      _toast('Record at least a few seconds before finishing.');
+    if (_done.contains(2)) return;
+    final clip = _clip;
+    if (clip == null) {
+      _toast('Record a clip first, or choose a video file.');
+      return;
+    }
+    if (clip.durationSeconds < 5) {
+      _toast('Record at least 5 seconds before finishing.');
       return;
     }
     _ticker?.cancel();
+    _ticker = null;
+    final cam = _camera;
+    _camera = null;
+    unawaited(cam?.dispose());
     setState(() {
-      _ticker = null;
+      _recording = false;
+      _seconds = clip.durationSeconds;
       _done.add(2);
       _active = 3;
     });
-    _toast('Tape locked — ${_clock(_seconds)} of uncut footage');
+    _toast(
+        'Tape locked — ${_clock(clip.durationSeconds)} of footage ready to upload');
   }
 
   Future<void> _upload() async {
     if (_uploading || _done.contains(3)) return;
+    final clip = _clip;
+    if (clip == null) {
+      _toast('Record a clip before uploading.');
+      return;
+    }
     setState(() {
       _uploading = true;
-      _uploadProgress = 0;
+      _uploadProgress = 0.05;
     });
-    for (var i = 1; i <= 10; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+    _progressTimer?.cancel();
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
       if (!mounted) return;
-      setState(() => _uploadProgress = i / 10);
-    }
-    if (!mounted) return;
-    setState(() {
-      _uploading = false;
-      _done.add(3);
-      _active = 4;
+      setState(() {
+        _uploadProgress = (_uploadProgress + 0.06).clamp(0.05, 0.9);
+      });
     });
-    _toast('Upload complete — preview sent to the scout for review');
+    try {
+      var url = _uploadedUrl;
+      if (url == null) {
+        if (SupabaseConfig.available) {
+          final ext = clip.extension.isEmpty ? 'webm' : clip.extension;
+          final safeId = b.id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
+          final picked = PickedMedia(
+            file: PlatformFile(
+              name: 'bounty-$safeId-'
+                  '${DateTime.now().millisecondsSinceEpoch}.$ext',
+              size: clip.bytes.length,
+              bytes: clip.bytes,
+            ),
+            bytes: clip.bytes,
+            isVideo: true,
+            durationSeconds: clip.durationSeconds,
+            previewBytes: clip.posterBytes,
+          );
+          final res = await MediaUploadService.instance.upload(picked);
+          url = res.publicUrl;
+        } else {
+          url = createLocalVideoUrl(clip.bytes, clip.mimeType);
+          if (url.isEmpty) {
+            throw MediaUploadException(
+              'Local playback is not available on this platform.',
+            );
+          }
+        }
+        _uploadedUrl = url;
+      }
+      final ok =
+          await ref.read(streamBountiesProvider.notifier).goLive(b.id, url);
+      if (!ok) {
+        throw Exception('bounty status update failed');
+      }
+      if (!mounted) return;
+      _progressTimer?.cancel();
+      _progressTimer = null;
+      setState(() {
+        _uploading = false;
+        _uploadProgress = 1;
+        _done.add(3);
+        _active = 4;
+      });
+      _toast('Upload complete — the scout can now watch the footage');
+    } on MediaUploadException catch (e) {
+      if (!mounted) return;
+      _progressTimer?.cancel();
+      _progressTimer = null;
+      setState(() {
+        _uploading = false;
+        _uploadProgress = 0;
+      });
+      _toast(e.reason);
+    } catch (_) {
+      if (!mounted) return;
+      _progressTimer?.cancel();
+      _progressTimer = null;
+      setState(() {
+        _uploading = false;
+        _uploadProgress = 0;
+      });
+      _toast('Upload failed — check your connection and try again.');
+    }
   }
 
   Future<void> _requestPayment() async {
@@ -279,6 +528,20 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
 
 String _clock(int seconds) =>
     '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
+
+String _megabytes(int bytes) => (bytes / (1024 * 1024)).toStringAsFixed(1);
+
+String _mimeForExtension(String ext) {
+  switch (ext.toLowerCase()) {
+    case 'mp4':
+      return 'video/mp4';
+    case 'mov':
+    case 'qt':
+      return 'video/quicktime';
+    default:
+      return 'video/webm';
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Chrome
@@ -591,7 +854,14 @@ class _RecordStep extends StatelessWidget {
     required this.done,
     required this.seconds,
     required this.recording,
+    required this.cameraBusy,
+    required this.cameraError,
+    required this.preview,
+    required this.clip,
+    required this.onStartCamera,
+    required this.onPickFile,
     required this.onToggle,
+    required this.onReset,
     required this.onFinish,
   });
 
@@ -599,18 +869,79 @@ class _RecordStep extends StatelessWidget {
   final bool done;
   final int seconds;
   final bool recording;
+  final bool cameraBusy;
+  final String? cameraError;
+  final Widget? preview;
+  final CameraRecording? clip;
+  final VoidCallback onStartCamera;
+  final VoidCallback onPickFile;
   final VoidCallback onToggle;
+  final VoidCallback onReset;
   final VoidCallback onFinish;
 
   @override
   Widget build(BuildContext context) {
+    final livePreview = preview != null && !done && clip == null;
+    final locked = done;
+    final ready = clip != null && !done;
     return _StepCard(
       index: 2,
       title: 'Record the session',
-      caption: 'Camera HUD · timestamp + GPS tagged automatically',
+      caption: 'Live camera · timestamp + GPS tagged automatically',
       done: done,
       child: Column(
         children: [
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: RadarTheme.panelHighest,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: recording
+                            ? RadarTheme.alert
+                            : RadarTheme.textFaint,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      recording
+                          ? 'REC ${_clock(seconds)}'
+                          : (locked ? 'TAPE LOCKED' : 'STANDBY'),
+                      style: RadarType.capsTight.copyWith(
+                        fontSize: 7.5,
+                        color: RadarTheme.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: RadarTheme.panelHighest,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: RadarCaps(
+                  livePreview ? 'LIVE CAMERA' : 'TAPE',
+                  size: 6.5,
+                  color: RadarTheme.cyanDeep,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(RadarRadius.sheet),
             child: AspectRatio(
@@ -620,183 +951,192 @@ class _RecordStep extends StatelessWidget {
                 children: [
                   ColoredBox(
                     color: RadarTheme.panelLowest,
-                    child: CustomPaint(
-                      painter: TacticalGridPainter(spacing: 26),
-                    ),
+                    child: livePreview
+                        ? preview!
+                        : CustomPaint(painter: TacticalGridPainter(spacing: 26)),
                   ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: const Alignment(0, -0.3),
-                        radius: 1.1,
-                        colors: [
-                          RadarTheme.radar.withValues(alpha: 0.14),
-                          RadarTheme.panelLowest,
-                        ],
-                      ),
-                    ),
-                  ),
-                  // Tracking reticle.
-                  Align(
-                    alignment: const Alignment(-0.15, -0.1),
-                    child: Container(
-                      width: 92,
-                      height: 118,
+                  if (!livePreview)
+                    DecoratedBox(
                       decoration: BoxDecoration(
-                        border: Border.all(
-                          color: RadarTheme.radar.withValues(alpha: 0.6),
-                        ),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                      child: Stack(
-                        children: [
-                          Positioned(
-                            top: -9,
-                            left: 0,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 1),
-                              color: RadarTheme.panelLowest.withValues(alpha: 0.9),
-                              child: Row(
-                                children: [
-                                  LiveDot(size: 4, animate: false),
-                                  const SizedBox(width: 3),
-                                  RadarCaps('PROSPECT LOCK 98%',
-                                      size: 6, color: RadarTheme.radar),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: RadarTheme.panelLowest.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 5,
-                                height: 5,
-                                decoration: BoxDecoration(
-                                  color: recording
-                                      ? RadarTheme.alert
-                                      : RadarTheme.textFaint,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                recording
-                                    ? 'REC ${_clock(seconds)}'
-                                    : 'STANDBY',
-                                style: RadarType.capsTight.copyWith(
-                                  fontSize: 7.5,
-                                  color: RadarTheme.textPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: RadarTheme.panelHighest,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: RadarCaps('4K60 RAW',
-                              size: 6.5, color: RadarTheme.cyanDeep),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.center,
-                    child: GestureDetector(
-                      onTap: done ? null : onToggle,
-                      child: Container(
-                        width: 54,
-                        height: 54,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: recording
-                              ? RadarTheme.alert
-                              : RadarTheme.panelHighest.withValues(alpha: 0.8),
-                          border: Border.all(
-                            color: recording
-                                ? RadarTheme.alert
-                                : RadarTheme.radar,
-                            width: 2,
-                          ),
-                        ),
-                        child: Icon(
-                          recording ? Icons.stop : Icons.videocam,
-                          color: recording
-                              ? Colors.white
-                              : RadarTheme.radar,
-                          size: 24,
+                        gradient: RadialGradient(
+                          center: const Alignment(0, -0.3),
+                          radius: 1.1,
+                          colors: [
+                            RadarTheme.radar.withValues(alpha: 0.14),
+                            RadarTheme.panelLowest,
+                          ],
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: 8,
-                    right: 8,
-                    bottom: 7,
-                    child: Row(
-                      children: [
-                        Icon(Icons.mic_none,
-                            size: 13, color: RadarTheme.radar),
-                        const SizedBox(width: 3),
-                        RadarCaps('-6dB', size: 7, color: RadarTheme.radar),
-                        const Spacer(),
-                        RadarCaps('GIMBAL LOCK', size: 7, color: RadarTheme.radar),
-                        const Spacer(),
-                        RadarCaps('54% BATTERY',
-                            size: 7, color: RadarTheme.textDim),
-                      ],
+                  if (ready && clip!.posterBytes != null && !livePreview)
+                    Image.memory(
+                      clip!.posterBytes!,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
                     ),
-                  ),
+                  if (cameraBusy)
+                    const Center(
+                      child: SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  else if (!livePreview && (locked || ready))
+                    Center(
+                      child: Icon(
+                        locked ? Icons.check_circle : Icons.movie_outlined,
+                        size: 34,
+                        color: locked ? RadarTheme.radar : RadarTheme.cyanDeep,
+                      ),
+                    )
+                  else if (!livePreview)
+                    Center(
+                      child: Icon(
+                        Icons.videocam_outlined,
+                        size: 34,
+                        color: RadarTheme.textFaint,
+                      ),
+                    ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: RadarGhostButton(
-                  label: recording ? 'Pause' : 'Start recording',
-                  icon: recording ? Icons.pause : Icons.play_arrow,
-                  height: 42,
-                  tone: RadarGhostTone.cyan,
-                  onPressed: done ? null : onToggle,
+          if (cameraError != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: RadarTheme.alert.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(RadarRadius.card),
+                border:
+                    Border.all(color: RadarTheme.alert.withValues(alpha: 0.4)),
+              ),
+              child: Text(
+                cameraError!,
+                style: RadarType.bodySm.copyWith(
+                  fontSize: 10,
+                  height: 1.35,
+                  color: RadarTheme.textPrimary,
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: RadarPrimaryButton(
-                  label: done ? 'Tape locked' : 'Finish recording',
-                  icon: done ? Icons.check : Icons.stop_circle_outlined,
-                  height: 42,
-                  compactLabel: true,
-                  onPressed: done ? null : onFinish,
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (locked)
+            Row(
+              children: [
+                Icon(Icons.check_circle, size: 16, color: RadarTheme.radar),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Tape locked — ready to upload',
+                    style: RadarType.bodySm.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: RadarTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else if (ready) ...[
+            Row(
+              children: [
+                Icon(Icons.movie_outlined,
+                    size: 16, color: RadarTheme.cyanDeep),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Clip ready · ${_clock(clip!.durationSeconds)} · '
+                    '${_megabytes(clip!.bytes.length)} MB',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: RadarType.bodySm.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: RadarTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: RadarGhostButton(
+                    label: 'Re-record',
+                    icon: Icons.refresh,
+                    height: 42,
+                    tone: RadarGhostTone.cyan,
+                    onPressed: onReset,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: RadarPrimaryButton(
+                    label: 'Finish recording',
+                    icon: Icons.stop_circle_outlined,
+                    height: 42,
+                    compactLabel: true,
+                    onPressed: onFinish,
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: RadarPrimaryButton(
+                    label: cameraBusy
+                        ? 'Preparing…'
+                        : (livePreview
+                            ? (recording
+                                ? 'Stop recording'
+                                : 'Start recording')
+                            : 'Open camera'),
+                    icon: cameraBusy
+                        ? Icons.hourglass_empty
+                        : (livePreview
+                            ? (recording
+                                ? Icons.stop
+                                : Icons.fiber_manual_record)
+                            : Icons.videocam),
+                    height: 42,
+                    compactLabel: true,
+                    onPressed: cameraBusy
+                        ? null
+                        : (livePreview ? onToggle : onStartCamera),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: RadarGhostButton(
+                    label: 'Choose video file',
+                    icon: Icons.folder_open,
+                    height: 42,
+                    tone: RadarGhostTone.cyan,
+                    onPressed: cameraBusy || recording ? null : onPickFile,
+                  ),
+                ),
+              ],
+            ),
+            if (livePreview && !recording) ...[
+              const SizedBox(height: 6),
+              Text(
+                'The camera stays on this device until you finish. Five '
+                'seconds minimum.',
+                textAlign: TextAlign.center,
+                style: RadarType.bodySm.copyWith(
+                  fontSize: 9.5,
+                  color: RadarTheme.textDim,
                 ),
               ),
             ],
-          ),
+          ],
         ],
       ),
     );
@@ -810,6 +1150,7 @@ class _UploadStep extends StatelessWidget {
     required this.done,
     required this.uploading,
     required this.progress,
+    required this.recording,
     required this.onUpload,
   });
 
@@ -817,6 +1158,7 @@ class _UploadStep extends StatelessWidget {
   final bool done;
   final bool uploading;
   final double progress;
+  final CameraRecording? recording;
   final VoidCallback onUpload;
 
   @override
@@ -824,7 +1166,7 @@ class _UploadStep extends StatelessWidget {
     return _StepCard(
       index: 3,
       title: 'Upload footage',
-      caption: 'Uncut tape → Pi storage → scout preview',
+      caption: 'Recorded clip → Pi storage → scout preview',
       done: done,
       child: Column(
         children: [
@@ -852,7 +1194,9 @@ class _UploadStep extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${bounty.durationMinutes}-min uncut tape',
+                        recording == null
+                            ? '${bounty.durationMinutes}-min requested tape'
+                            : '${_clock(recording!.durationSeconds)} recorded clip',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: RadarType.bodySm.copyWith(
@@ -862,7 +1206,10 @@ class _UploadStep extends StatelessWidget {
                         ),
                       ),
                       RadarCaps(
-                        '${(bounty.durationMinutes * 1.7).toStringAsFixed(1)} GB • 4K60 • GPS EMBEDDED',
+                        recording == null
+                            ? 'NO CLIP YET'
+                            : '${_megabytes(recording!.bytes.length)} MB • '
+                                '${recording!.extension.toUpperCase()} • GPS EMBEDDED',
                         size: 7,
                         color: RadarTheme.textDim,
                       ),
