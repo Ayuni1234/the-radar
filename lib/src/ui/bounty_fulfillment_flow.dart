@@ -145,6 +145,16 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
 
     return Scaffold(
       backgroundColor: RadarTheme.ink,
+      bottomNavigationBar: _ActionBar(
+        action: _primaryAction(),
+        gateReason: _gateReason(),
+        secondaryLabel:
+            (_active == 2 && !_done.contains(2) && !_recording)
+                ? 'Choose video file'
+                : null,
+        secondaryIcon: Icons.folder_open,
+        onSecondary: _cameraBusy ? null : _pickClip,
+      ),
       body: Column(
         children: [
           _HudHeader(bounty: b, onBack: () => Navigator.of(context).maybePop()),
@@ -223,16 +233,6 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                 _EscrowFooter(bounty: b),
               ],
             ),
-          ),
-          _ActionBar(
-            action: _primaryAction(),
-            gateReason: _gateReason(),
-            secondaryLabel:
-                (_active == 2 && !_done.contains(2) && !_recording)
-                    ? 'Choose video file'
-                    : null,
-            secondaryIcon: Icons.folder_open,
-            onSecondary: _cameraBusy ? null : _pickClip,
           ),
         ],
       ),

@@ -50,6 +50,7 @@ class _FixedClaimBounties extends StreamBountiesController {
 
   final List<StreamBounty> items;
   final ({bool ok, bool released, String message}) result;
+  int claimCalls = 0;
 
   @override
   Future<List<StreamBounty>> build() async => items;
@@ -60,8 +61,10 @@ class _FixedClaimBounties extends StreamBountiesController {
   @override
   Future<({bool ok, bool released, String message})> claimBounty(
     StreamBounty bounty,
-  ) async =>
-      result;
+  ) async {
+    claimCalls++;
+    return result;
+  }
 }
 
 StreamBounty _bounty({
@@ -240,6 +243,74 @@ void main() {
           .data,
       'OPEN THE REVIEW ROOM',
     );
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets(
+      'floating snackbar stays above the sticky CTA and claim stays tappable',
+      (tester) async {
+    RadarRepository.instance.debugBountiesLive = false;
+    final b = _bounty();
+    final notifier = _FixedClaimBounties(
+      [b],
+      (
+        ok: true,
+        released: true,
+        message: "Escrow released — payout settled to the streamer's Pi wallet",
+      ),
+    );
+    tester.view.physicalSize = const Size(412, 2000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        authProvider.overrideWith(() => _SessionAuth('operator-id')),
+        streamBountiesProvider.overrideWith(() => notifier),
+      ],
+      child: MaterialApp(
+        theme: RadarTheme.dark,
+        home: BountyFulfillmentFlow(bounty: b),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final cta = find.byKey(const Key('bounty-primary-cta'));
+    expect(cta, findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.descendant(of: cta, matching: find.byType(Text)))
+          .data,
+      'CLAIM BOUNTY',
+    );
+
+    // Simulate the upload toast that used to sit over the sticky CTA.
+    final messenger = ScaffoldMessenger.of(
+      tester.element(find.byType(BountyFulfillmentFlow)),
+    );
+    messenger.showSnackBar(const SnackBar(
+      behavior: SnackBarBehavior.floating,
+      content: Text('Upload complete — the scout can now watch the footage'),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final snack = find.byType(SnackBar);
+    expect(snack, findsOneWidget);
+    final snackRect = tester.getRect(snack);
+    final ctaRect = tester.getRect(cta);
+    expect(snackRect.bottom, lessThanOrEqualTo(ctaRect.top),
+        reason: 'the floating snackbar must not cover the sticky CTA');
+
+    // The claim button is tappable while the toast is still visible.
+    await tester.tap(cta);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(notifier.claimCalls, 1);
+    expect(find.textContaining('Escrow released'), findsWidgets);
 
     await tester.pump(const Duration(seconds: 5));
     await tester.pump(const Duration(milliseconds: 400));
