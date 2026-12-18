@@ -995,11 +995,44 @@ class StreamBountiesController extends AsyncNotifier<List<StreamBounty>> {
     return ok;
   }
 
-  /// Streamer goes live / posts their stream link.
-  Future<bool> goLive(String bountyId, String streamUrl) async {
+  /// Streamer goes live / posts their stream link with the confirmed capture
+  /// metadata (jersey color, jersey number, match period) attached to the
+  /// escrow row so scouts see structured footage details in the review room.
+  Future<bool> goLive(
+    String bountyId,
+    String streamUrl, {
+    String? jerseyColor,
+    String? jerseyNumber,
+    String? matchPeriod,
+  }) async {
+    StreamBounty? current;
+    for (final b in state.value ?? const <StreamBounty>[]) {
+      if (b.id == bountyId) {
+        current = b;
+        break;
+      }
+    }
+    int? nextCount;
+    if (current != null) {
+      final alreadyHasUrl =
+          current.streamUrl != null && current.streamUrl!.trim().isNotEmpty;
+      final next = alreadyHasUrl
+          ? current.submissionCount
+          : current.submissionCount + 1;
+      nextCount = current.maxSubmissions > 0 && next > current.maxSubmissions
+          ? current.maxSubmissions
+          : next;
+    }
     final ok = await RadarRepository.instance.updateBounty(bountyId, {
       'status': 'live',
       if (streamUrl.trim().isNotEmpty) 'stream_url': streamUrl.trim(),
+      if (jerseyColor != null && jerseyColor.trim().isNotEmpty)
+        'jersey_color': jerseyColor.trim(),
+      if (jerseyNumber != null && jerseyNumber.trim().isNotEmpty)
+        'jersey_number': jerseyNumber.trim(),
+      if (matchPeriod != null && matchPeriod.trim().isNotEmpty)
+        'match_period': matchPeriod.trim(),
+      'submission_count': ?nextCount,
     });
     await refresh();
     return ok;

@@ -29,6 +29,11 @@ class StreamBounty {
     this.streamUrl,
     this.watchedMinutes = 0,
     this.completedAt,
+    this.jerseyColor,
+    this.jerseyNumber,
+    this.matchPeriod,
+    this.maxSubmissions = 3,
+    this.submissionCount = 0,
   });
 
   final String id;
@@ -63,12 +68,39 @@ class StreamBounty {
   final DateTime? completedAt;
   final DateTime createdAt;
 
+  /// Pre-submit capture metadata confirmed by the camera operator.
+  final String? jerseyColor;
+  final String? jerseyNumber;
+  final String? matchPeriod;
+
+  /// How many camera operators the poster needs before the gig is full.
+  final int maxSubmissions;
+
+  /// Confirmed uploads attached to this escrow so far.
+  final int submissionCount;
+
   bool get isFunded =>
       status == 'funded' || status == 'accepted' || status == 'live';
   bool get isOpen => status == 'open';
   bool get isLive => status == 'live';
   bool get isClosed =>
       status == 'completed' || status == 'cancelled' || status == 'disputed';
+
+  /// True when the bounty has all the submissions it can take for now.
+  bool get isFull =>
+      !isClosed && maxSubmissions > 0 && submissionCount >= maxSubmissions;
+
+  /// True when a camera operator has already claimed this gig.
+  bool get isClaimed => status == 'accepted' || status == 'live';
+
+  /// True when the bounty still needs a camera operator.
+  bool get needsCoverage => !isClosed && !isFull && !isClaimed;
+
+  /// True when the recorder confirmed structured capture metadata.
+  bool get hasCaptureMetadata =>
+      (jerseyColor ?? '').trim().isNotEmpty &&
+      (jerseyNumber ?? '').trim().isNotEmpty &&
+      (matchPeriod ?? '').trim().isNotEmpty;
 
   String get statusLabel => switch (status) {
         'open' => 'Awaiting funding',
@@ -81,7 +113,17 @@ class StreamBounty {
         _ => status,
       };
 
-  StreamBounty copyWith({String? status, String? streamerProfileId, String? streamerName, String? streamUrl}) =>
+  StreamBounty copyWith({
+    String? status,
+    String? streamerProfileId,
+    String? streamerName,
+    String? streamUrl,
+    String? jerseyColor,
+    String? jerseyNumber,
+    String? matchPeriod,
+    int? maxSubmissions,
+    int? submissionCount,
+  }) =>
       StreamBounty(
         id: id,
         posterProfileId: posterProfileId,
@@ -104,6 +146,11 @@ class StreamBounty {
         streamUrl: streamUrl ?? this.streamUrl,
         watchedMinutes: watchedMinutes,
         completedAt: completedAt,
+        jerseyColor: jerseyColor ?? this.jerseyColor,
+        jerseyNumber: jerseyNumber ?? this.jerseyNumber,
+        matchPeriod: matchPeriod ?? this.matchPeriod,
+        maxSubmissions: maxSubmissions ?? this.maxSubmissions,
+        submissionCount: submissionCount ?? this.submissionCount,
       );
 
   factory StreamBounty.fromJson(Map<String, Object?> json) {
@@ -133,6 +180,13 @@ class StreamBounty {
       streamerName: str(json['streamer_name']),
       streamUrl: str(json['stream_url']),
       watchedMinutes: (json['watched_minutes'] as num?)?.toInt() ?? 0,
+      jerseyColor: str(json['jersey_color']),
+      jerseyNumber: str(json['jersey_number']),
+      matchPeriod: str(json['match_period']),
+      maxSubmissions:
+          (json['max_submissions'] as num?)?.toInt() ?? 3,
+      submissionCount:
+          (json['submission_count'] as num?)?.toInt() ?? 0,
       completedAt: DateTime.tryParse(json['completed_at']?.toString() ?? '')
           ?.toLocal(),
       createdAt:

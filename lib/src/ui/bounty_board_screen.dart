@@ -49,6 +49,13 @@ class BountyBoardScreen extends ConsumerWidget {
 
     // Unfunded posts stay off the streamer board until their escrow is paid.
     final entries = funded;
+    final myUploads = all.where((b) {
+      final mine = session == null || b.streamerProfileId == session.profileId;
+      final uploaded = b.status == 'live' ||
+          b.status == 'completed' ||
+          (b.streamUrl?.trim().isNotEmpty ?? false);
+      return mine && uploaded;
+    }).toList();
 
     return Scaffold(
       backgroundColor: RadarTheme.ink,
@@ -86,6 +93,10 @@ class BountyBoardScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 12),
                   _ProximityRadar(count: funded.length),
+                  if (myUploads.isEmpty) ...[
+                    const SizedBox(height: 12),
+                    const _HunterNoUploads(),
+                  ],
                   const SizedBox(height: 18),
                   Row(
                     children: [
@@ -554,6 +565,109 @@ class _FeaturedEscrowCard extends ConsumerStatefulWidget {
       _FeaturedEscrowCardState();
 }
 
+class _BountyStatusPill extends StatelessWidget {
+  const _BountyStatusPill({required this.bounty});
+
+  final StreamBounty bounty;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color, icon, fill) = bounty.isFull
+        ? (
+            'Full for now',
+            RadarTheme.textFaint,
+            Icons.block,
+            RadarTheme.panelHigh,
+          )
+        : bounty.isClaimed
+            ? (
+                'Claimed',
+                RadarTheme.cyanDeep,
+                Icons.person_pin_circle_outlined,
+                RadarTheme.info.withValues(alpha: 0.14),
+              )
+            : (
+                'Most needed',
+                RadarTheme.goldBright,
+                Icons.local_fire_department_outlined,
+                RadarTheme.gold.withValues(alpha: 0.14),
+              );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: color),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: RadarType.capsTight.copyWith(
+                fontSize: 8,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HunterNoUploads extends StatelessWidget {
+  const _HunterNoUploads();
+
+  @override
+  Widget build(BuildContext context) {
+    return RadarPanel(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.upload_file_outlined,
+                  size: 18, color: RadarTheme.cyanDeep),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'NO UPLOADS YET',
+                  style: RadarType.heading(
+                    16,
+                    weight: FontWeight.w600,
+                    color: RadarTheme.textPrimary,
+                    tracking: 0.5,
+                  ),
+                ),
+              ),
+              RadarCaps('START HERE', size: 7.5, color: RadarTheme.goldBright),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Read “How to film”, then pick an open “Most needed” bounty to '
+            'record your first scout-ready clip.',
+            style: RadarType.bodySm.copyWith(
+              fontSize: 10.5,
+              height: 1.4,
+              color: RadarTheme.textDim,
+            ),
+          ),
+          const SizedBox(height: 10),
+          const HowToFilmPanel(initiallyExpanded: true),
+        ],
+      ),
+    );
+  }
+}
+
 class _FeaturedEscrowCardState extends ConsumerState<_FeaturedEscrowCard> {
   bool _busy = false;
 
@@ -575,7 +689,9 @@ class _FeaturedEscrowCardState extends ConsumerState<_FeaturedEscrowCard> {
             ? 'LIVE NOW'
             : 'KICKOFF IN ${_short(remaining).toUpperCase()}');
 
-    return Container(
+    return Opacity(
+      opacity: b.isFull ? 0.55 : 1,
+      child: Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: RadarTheme.panel,
@@ -699,26 +815,40 @@ class _FeaturedEscrowCardState extends ConsumerState<_FeaturedEscrowCard> {
                     _EscrowBadge(amount: b.amountPi),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Flexible(child: _BountyStatusPill(bounty: b)),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 _ProspectPreview(bounty: b),
                 const SizedBox(height: 10),
                 _TelemetrySpecs(bounty: b),
                 const SizedBox(height: 12),
                 RadarPrimaryButton(
-                  label: 'Claim bounty & navigate to pitch',
-                  icon: _busy ? Icons.sync : Icons.lock_open,
+                  label: b.isFull
+                      ? 'Full for now'
+                      : (b.isClaimed
+                          ? 'Open claimed bounty'
+                          : 'Claim bounty & navigate to pitch'),
+                  icon: b.isFull
+                      ? Icons.block
+                      : (_busy ? Icons.sync : Icons.lock_open),
                   height: 48,
-                  onPressed: _busy ? null : () => _claim(b),
+                  onPressed: _busy || b.isFull ? null : () => _claim(b),
                 ),
               ],
             ),
           ),
         ],
       ),
+      ),
     );
   }
 
   Future<void> _claim(StreamBounty b) async {
+    if (b.isFull) return;
     setState(() => _busy = true);
     if (b.status == 'funded') {
       await ref.read(streamBountiesProvider.notifier).acceptBounty(b.id);
@@ -931,7 +1061,7 @@ class _CompactEscrowCardState extends ConsumerState<_CompactEscrowCard> {
     final b = widget.bounty;
     final remaining = b.kickoffAt?.difference(DateTime.now());
     final standby = b.isFunded;
-    final tag = standby ? 'STANDBY SLOT' : 'AWAITING FUNDING';
+    final full = b.isFull;
     final kickoff = remaining == null
         ? ''
         : (remaining.isNegative ? 'LIVE NOW' : 'KICKOFF IN ${_short(remaining).toUpperCase()}');
@@ -942,7 +1072,9 @@ class _CompactEscrowCardState extends ConsumerState<_CompactEscrowCard> {
         : distanceKm(lat1: lat, lon1: lon, lat2: b.latitude!, lon2: b.longitude!).round();
     final distance = km?.toString();
 
-    return RadarPanel(
+    return Opacity(
+      opacity: full ? 0.55 : 1,
+      child: RadarPanel(
       padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -956,26 +1088,7 @@ class _CompactEscrowCardState extends ConsumerState<_CompactEscrowCard> {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: (standby
-                                    ? RadarTheme.info
-                                    : RadarTheme.textFaint)
-                                .withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            tag,
-                            style: RadarType.capsTight.copyWith(
-                              fontSize: 7.5,
-                              color: standby
-                                  ? RadarTheme.cyanDeep
-                                  : RadarTheme.textDim,
-                            ),
-                          ),
-                        ),
+                        Flexible(child: _BountyStatusPill(bounty: b)),
                         if (kickoff.isNotEmpty) ...[
                           const SizedBox(width: 6),
                           Flexible(
@@ -1054,7 +1167,7 @@ class _CompactEscrowCardState extends ConsumerState<_CompactEscrowCard> {
               ),
               const Spacer(),
               GestureDetector(
-                onTap: () => _open(context, b),
+                onTap: full ? null : () => _open(context, b),
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1063,12 +1176,16 @@ class _CompactEscrowCardState extends ConsumerState<_CompactEscrowCard> {
                     borderRadius: BorderRadius.circular(RadarRadius.base),
                   ),
                   child: Text(
-                    standby ? 'CLAIM STANDBY' : 'VIEW BOUNTY',
+                    full
+                        ? 'FULL FOR NOW'
+                        : (standby ? 'CLAIM STANDBY' : 'VIEW BOUNTY'),
                     style: RadarType.capsTight.copyWith(
                       fontSize: 8.5,
-                      color: standby
-                          ? RadarTheme.cyanDeep
-                          : RadarTheme.textDim,
+                      color: full
+                          ? RadarTheme.textFaint
+                          : (standby
+                              ? RadarTheme.cyanDeep
+                              : RadarTheme.textDim),
                     ),
                   ),
                 ),
@@ -1077,10 +1194,12 @@ class _CompactEscrowCardState extends ConsumerState<_CompactEscrowCard> {
           ),
         ],
       ),
+      ),
     );
   }
 
   Future<void> _open(BuildContext context, StreamBounty b) async {
+    if (b.isFull) return;
     if (b.status == 'funded') {
       await ref.read(streamBountiesProvider.notifier).acceptBounty(b.id);
     }

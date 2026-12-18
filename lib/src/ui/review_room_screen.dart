@@ -60,8 +60,9 @@ class ReviewRoomScreen extends ConsumerWidget {
                     child: Padding(
                       padding: const EdgeInsets.all(28),
                       child: Text(
-                        'No footage is waiting for review.\nClaim a bounty and '
-                        'upload the tape to open a review room.',
+                        'No footage is waiting for review.\nRead “How to film” on '
+                        'the Bounties tab, pick an open bounty and upload the tape '
+                        'to open a review room.',
                         textAlign: TextAlign.center,
                         style: RadarType.bodyMd
                             .copyWith(color: RadarTheme.textDim, height: 1.6),
@@ -161,6 +162,8 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
           }),
           onScrub: (v) => setState(() => _scrub = v),
         ),
+        const SizedBox(height: 12),
+        _CaptureDetails(bounty: b),
         const SizedBox(height: 12),
         _ProofChecklist(bounty: b),
         const SizedBox(height: 12),
@@ -760,6 +763,102 @@ class _Scrubber extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CaptureDetails extends StatelessWidget {
+  const _CaptureDetails({required this.bounty});
+
+  final StreamBounty bounty;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = (bounty.jerseyColor ?? '').trim();
+    final number = (bounty.jerseyNumber ?? '').trim();
+    final period = (bounty.matchPeriod ?? '').trim();
+    final confirmed = bounty.hasCaptureMetadata;
+    return RadarPanel(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.fact_check_outlined,
+                  size: 18, color: RadarTheme.cyanDeep),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'CAPTURE DETAILS CONFIRMED',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RadarType.heading(
+                    16,
+                    weight: FontWeight.w600,
+                    color: RadarTheme.textPrimary,
+                    tracking: 0.5,
+                  ),
+                ),
+              ),
+              RadarCaps(
+                confirmed ? 'VERIFIED' : 'PENDING',
+                size: 7.5,
+                color: confirmed ? RadarTheme.radar : RadarTheme.goldBright,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _CaptureChip(
+                label: 'Jersey',
+                value: color.isEmpty
+                    ? 'Not confirmed'
+                    : (number.isEmpty ? color : '$color · #$number'),
+              ),
+              _CaptureChip(
+                label: 'Match period',
+                value: period.isEmpty ? 'Not confirmed' : period,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CaptureChip extends StatelessWidget {
+  const _CaptureChip({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: RadarTheme.panelHigh,
+        borderRadius: BorderRadius.circular(RadarRadius.base),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          RadarCaps(label, size: 7, color: RadarTheme.textDim),
+          Text(
+            value,
+            style: RadarType.bodySm.copyWith(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: RadarTheme.textPrimary,
+            ),
           ),
         ],
       ),

@@ -131,6 +131,8 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               children: [
+                const HowToFilmPanel(),
+                const SizedBox(height: 12),
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
                   child: switch (_active) {
@@ -414,11 +416,21 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         'Tape locked — ${_clock(clip.durationSeconds)} of footage ready to upload');
   }
 
-  Future<void> _upload() async {
+  Future<void> _upload(
+    String jerseyColor,
+    String jerseyNumber,
+    String matchPeriod,
+  ) async {
     if (_uploading || _done.contains(3)) return;
     final clip = _clip;
     if (clip == null) {
       _toast('Record a clip before uploading.');
+      return;
+    }
+    if (jerseyColor.trim().isEmpty ||
+        jerseyNumber.trim().isEmpty ||
+        matchPeriod.trim().isEmpty) {
+      _toast('Confirm jersey color/number and match period before upload.');
       return;
     }
     setState(() {
@@ -462,8 +474,15 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         }
         _uploadedUrl = url;
       }
-      final ok =
-          await ref.read(streamBountiesProvider.notifier).goLive(b.id, url);
+      final ok = await ref
+          .read(streamBountiesProvider.notifier)
+          .goLive(
+            b.id,
+            url,
+            jerseyColor: jerseyColor,
+            jerseyNumber: jerseyNumber,
+            matchPeriod: matchPeriod,
+          );
       if (!ok) {
         throw Exception('bounty status update failed');
       }
@@ -540,6 +559,166 @@ String _mimeForExtension(String ext) {
       return 'video/quicktime';
     default:
       return 'video/webm';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// How to film
+// ---------------------------------------------------------------------------
+
+/// Collapsible capture guide shown on the active bounty and in the hunter's
+/// empty uploads state. It follows the Strata pattern: a 4-point football
+/// capture checklist plus a 3-step filming sequence.
+class HowToFilmPanel extends StatelessWidget {
+  const HowToFilmPanel({super.key, this.initiallyExpanded = false});
+
+  final bool initiallyExpanded;
+
+  static const _checks = <(IconData, String)>[
+    (Icons.stay_current_landscape, 'Landscape orientation'),
+    (Icons.videocam_outlined, 'Steady camera (tripod or braced)'),
+    (Icons.sports_soccer, 'Target player and ball visible'),
+    (Icons.wb_sunny_outlined, 'Good lighting'),
+  ];
+
+  static const _steps = <String>[
+    'Intro jersey color/number and pitch',
+    'Uncut match or skill play',
+    'Confirm clip before upload',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: RadarTheme.panel,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(RadarRadius.card),
+        side: BorderSide(color: RadarTheme.stroke),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: initiallyExpanded,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          iconColor: RadarTheme.radar,
+          collapsedIconColor: RadarTheme.textDim,
+          leading: Icon(Icons.movie_filter_outlined,
+              size: 19, color: RadarTheme.cyanDeep),
+          title: Text(
+            'How to film',
+            style: RadarType.heading(
+              16,
+              weight: FontWeight.w600,
+              color: RadarTheme.textPrimary,
+              tracking: 0.4,
+            ),
+          ),
+          subtitle: Text(
+            'Checklist + 3-step guide for scout-ready footage',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: RadarType.bodySm.copyWith(
+              fontSize: 9.5,
+              color: RadarTheme.textDim,
+            ),
+          ),
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: RadarTheme.panelLowest,
+                borderRadius: BorderRadius.circular(RadarRadius.card),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  RadarCaps('Capture checklist',
+                      size: 8, color: RadarTheme.cyanDeep),
+                  const SizedBox(height: 6),
+                  for (final (icon, label) in _checks)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Row(
+                        children: [
+                          Icon(icon, size: 14, color: RadarTheme.radar),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: RadarType.bodySm.copyWith(
+                                fontSize: 10.5,
+                                color: RadarTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Icon(Icons.check_circle,
+                              size: 13, color: RadarTheme.radar),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: RadarTheme.panelLowest,
+                borderRadius: BorderRadius.circular(RadarRadius.card),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  RadarCaps('3-step guide',
+                      size: 8, color: RadarTheme.cyanDeep),
+                  const SizedBox(height: 6),
+                  for (var i = 0; i < _steps.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 18,
+                            height: 18,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: RadarTheme.panelHighest,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              '${i + 1}',
+                              style: RadarType.capsTight.copyWith(
+                                fontSize: 8.5,
+                                color: RadarTheme.radar,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              _steps[i],
+                              style: RadarType.bodySm.copyWith(
+                                fontSize: 10.5,
+                                height: 1.3,
+                                color: RadarTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1143,7 +1322,7 @@ class _RecordStep extends StatelessWidget {
   }
 }
 
-class _UploadStep extends StatelessWidget {
+class _UploadStep extends StatefulWidget {
   const _UploadStep({
     super.key,
     required this.bounty,
@@ -1159,10 +1338,66 @@ class _UploadStep extends StatelessWidget {
   final bool uploading;
   final double progress;
   final CameraRecording? recording;
-  final VoidCallback onUpload;
+  final void Function(
+    String jerseyColor,
+    String jerseyNumber,
+    String matchPeriod,
+  ) onUpload;
+
+  @override
+  State<_UploadStep> createState() => _UploadStepState();
+}
+
+class _UploadStepState extends State<_UploadStep> {
+  late final TextEditingController _jerseyColor;
+  late final TextEditingController _jerseyNumber;
+  String? _matchPeriod;
+  bool _confirmed = false;
+
+  static const _periods = <String>[
+    'First half',
+    'Second half',
+    'Full match',
+    'Extra time',
+    'Skill session',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _jerseyColor =
+        TextEditingController(text: widget.bounty.jerseyColor ?? '');
+    _jerseyNumber =
+        TextEditingController(text: widget.bounty.jerseyNumber ?? '');
+    _matchPeriod = widget.bounty.matchPeriod;
+  }
+
+  @override
+  void dispose() {
+    _jerseyColor.dispose();
+    _jerseyNumber.dispose();
+    super.dispose();
+  }
+
+  bool get _complete =>
+      _jerseyColor.text.trim().isNotEmpty &&
+      _jerseyNumber.text.trim().isNotEmpty &&
+      (_matchPeriod ?? '').trim().isNotEmpty &&
+      _confirmed;
 
   @override
   Widget build(BuildContext context) {
+    final bounty = widget.bounty;
+    final done = widget.done;
+    final uploading = widget.uploading;
+    final progress = widget.progress;
+    final recording = widget.recording;
+    final periods = <String>[
+      ..._periods,
+      if (_matchPeriod != null && !_periods.contains(_matchPeriod))
+        _matchPeriod!,
+    ];
+    final locked = done || uploading;
     return _StepCard(
       index: 3,
       title: 'Upload footage',
@@ -1196,7 +1431,7 @@ class _UploadStep extends StatelessWidget {
                       Text(
                         recording == null
                             ? '${bounty.durationMinutes}-min requested tape'
-                            : '${_clock(recording!.durationSeconds)} recorded clip',
+                            : '${_clock(recording.durationSeconds)} recorded clip',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: RadarType.bodySm.copyWith(
@@ -1208,8 +1443,8 @@ class _UploadStep extends StatelessWidget {
                       RadarCaps(
                         recording == null
                             ? 'NO CLIP YET'
-                            : '${_megabytes(recording!.bytes.length)} MB • '
-                                '${recording!.extension.toUpperCase()} • GPS EMBEDDED',
+                            : '${_megabytes(recording.bytes.length)} MB • '
+                                '${recording.extension.toUpperCase()} • GPS EMBEDDED',
                         size: 7,
                         color: RadarTheme.textDim,
                       ),
@@ -1220,6 +1455,153 @@ class _UploadStep extends StatelessWidget {
                   done ? Icons.check_circle : Icons.cloud_upload_outlined,
                   size: 19,
                   color: done ? RadarTheme.radar : RadarTheme.textFaint,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: RadarTheme.panelLowest,
+              borderRadius: BorderRadius.circular(RadarRadius.card),
+              border: Border.all(
+                color: _complete
+                    ? RadarTheme.radar.withValues(alpha: 0.4)
+                    : RadarTheme.stroke,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.fact_check_outlined,
+                        size: 15, color: RadarTheme.cyanDeep),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'CONFIRM CAPTURE DETAILS',
+                        style: RadarType.capsTight.copyWith(
+                          fontSize: 8.5,
+                          color: RadarTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                    RadarCaps(
+                      _complete ? 'READY' : 'REQUIRED',
+                      size: 7.5,
+                      color: _complete
+                          ? RadarTheme.radar
+                          : RadarTheme.goldBright,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: TextField(
+                        controller: _jerseyColor,
+                        enabled: !locked,
+                        textCapitalization: TextCapitalization.words,
+                        onChanged: (_) => setState(() {}),
+                        style: RadarType.bodySm.copyWith(
+                          fontSize: 11.5,
+                          color: RadarTheme.textPrimary,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Jersey color',
+                          hintText: 'e.g. Red',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: _jerseyNumber,
+                        enabled: !locked,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        style: RadarType.bodySm.copyWith(
+                          fontSize: 11.5,
+                          color: RadarTheme.textPrimary,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Jersey no.',
+                          hintText: '7',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: _matchPeriod,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Match period / half',
+                    isDense: true,
+                  ),
+                  style: RadarType.bodySm.copyWith(
+                    fontSize: 11.5,
+                    color: RadarTheme.textPrimary,
+                  ),
+                  dropdownColor: RadarTheme.panelHigh,
+                  items: [
+                    for (final period in periods)
+                      DropdownMenuItem<String>(
+                        value: period,
+                        child: Text(
+                          period,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: locked
+                      ? null
+                      : (value) => setState(() => _matchPeriod = value),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: Checkbox(
+                        value: _confirmed,
+                        onChanged: locked
+                            ? null
+                            : (value) => setState(
+                                () => _confirmed = value ?? false),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: locked
+                            ? null
+                            : () => setState(
+                                () => _confirmed = !_confirmed),
+                        child: Text(
+                          'I confirm the jersey color/number and match period '
+                          'match this clip.',
+                          style: RadarType.bodySm.copyWith(
+                            fontSize: 9.5,
+                            height: 1.3,
+                            color: RadarTheme.textDim,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1254,11 +1636,21 @@ class _UploadStep extends StatelessWidget {
           RadarPrimaryButton(
             label: done
                 ? 'Footage delivered'
-                : (uploading ? 'Uploading…' : 'Upload to Pi storage'),
+                : (uploading
+                    ? 'Uploading…'
+                    : (_complete
+                        ? 'Confirm & upload to Pi storage'
+                        : 'Confirm capture details first')),
             icon: done
                 ? Icons.check_circle
                 : (uploading ? Icons.sync : Icons.cloud_upload_outlined),
-            onPressed: done || uploading ? null : onUpload,
+            onPressed: done || uploading || !_complete
+                ? null
+                : () => widget.onUpload(
+                      _jerseyColor.text.trim(),
+                      _jerseyNumber.text.trim(),
+                      _matchPeriod!.trim(),
+                    ),
           ),
         ],
       ),
