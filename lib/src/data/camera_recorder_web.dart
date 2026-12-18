@@ -17,8 +17,11 @@ bool _previewFactoryRegistered = false;
 web.HTMLVideoElement? _previewVideo;
 
 const List<String> _mimeCandidates = [
-  'video/webm;codecs=vp9,opus',
+  // VP8 first: VP9 reports as supported in Chrome but can emit zero bytes
+  // (observed on Windows Chrome), leaving the recorder with an empty clip.
   'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8',
   'video/webm',
   'video/mp4',
 ];
