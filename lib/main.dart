@@ -10,6 +10,7 @@ import 'src/ui/onboarding_screen.dart';
 import 'src/ui/player_passport_screen.dart';
 import 'src/ui/radar_map_screen.dart';
 import 'src/ui/bounty_board_screen.dart';
+import 'src/ui/design/radar_glow.dart';
 import 'src/ui/review_room_screen.dart';
 import 'src/ui/radar_theme.dart';
 import 'src/ui/settings_screen.dart';
@@ -232,17 +233,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (!didPop) goBack();
       },
       child: Scaffold(
-        body: Row(
-          children: [
-            if (size == WindowSize.expanded)
-              _SideRail(index: _index, onSelect: goTo),
-            Expanded(
-              child: IndexedStack(
-                index: _index,
-                children: [for (final d in _destinations) d.$4],
+        body: RadarAtmosphere(
+          child: Row(
+            children: [
+              if (size == WindowSize.expanded)
+                _SideRail(index: _index, onSelect: goTo),
+              Expanded(
+                child: IndexedStack(
+                  index: _index,
+                  children: [for (final d in _destinations) d.$4],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         bottomNavigationBar: size == WindowSize.compact
             ? _RadarNavBar(index: _index, onSelect: goTo)
@@ -263,12 +266,37 @@ class _RadarNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = RadarTheme.current.isDark;
     return Container(
       decoration: BoxDecoration(
-        color: RadarTheme.ink,
-        border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.07)),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? [
+                  const Color(0xFF0B1424).withValues(alpha: 0.96),
+                  const Color(0xFF070B16).withValues(alpha: 0.99),
+                ]
+              : [
+                  const Color(0xFFEEF3F5).withValues(alpha: 0.98),
+                  const Color(0xFFF5F7F2).withValues(alpha: 0.99),
+                ],
         ),
+        border: Border(
+          top: BorderSide(
+            color: dark
+                ? RadarTheme.info.withValues(alpha: 0.22)
+                : RadarTheme.stroke,
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (dark ? RadarTheme.info : const Color(0xFF5B6CFF))
+                .withValues(alpha: dark ? 0.16 : 0.06),
+            blurRadius: 24,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: SafeArea(
         top: false,
@@ -323,35 +351,49 @@ class _NavBarItem extends StatelessWidget {
       button: true,
       selected: selected,
       label: tooltip,
-      child: InkWell(
+      child: RadarPressScale(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
+        scale: 0.94,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
           child: selected
               ? Center(
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 7),
+                        horizontal: 8, vertical: 7),
                     decoration: BoxDecoration(
-                      color: RadarTheme.pi.withValues(alpha: 0.20),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          RadarTheme.pi.withValues(alpha: 0.30),
+                          RadarTheme.pi.withValues(alpha: 0.14),
+                        ],
+                      ),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                          color: RadarTheme.pi.withValues(alpha: 0.55)),
+                          color: RadarTheme.pi.withValues(alpha: 0.68)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: RadarTheme.pi.withValues(alpha: 0.34),
+                          blurRadius: 16,
+                          spreadRadius: -2,
+                        ),
+                      ],
                     ),
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(icon, size: 17, color: accent),
-                          const SizedBox(width: 5),
+                          Icon(icon, size: 16, color: accent),
+                          const SizedBox(width: 4),
                           Text(
                             label,
                             maxLines: 1,
                             softWrap: false,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
                               fontWeight: FontWeight.w800,
                               color: accent,
                             ),

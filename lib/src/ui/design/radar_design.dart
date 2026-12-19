@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../radar_theme.dart';
+import 'radar_glow.dart';
 
 /// Design tokens translated 1:1 from the uploaded Stitch spec
 /// (`nocturnal_athletic_pitchside_radar/DESIGN.md`).
@@ -241,33 +242,16 @@ class RadarPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = Container(
+    return RadarGlowCard(
+      onTap: onTap,
       padding: padding,
-      decoration: BoxDecoration(
-        color: gradient == null ? (color ?? RadarTheme.panel) : null,
-        gradient: gradient,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: borderColor ?? RadarTheme.stroke),
-        boxShadow: glow == null
-            ? null
-            : [
-                BoxShadow(
-                  color: glow!.withValues(alpha: 0.28),
-                  blurRadius: 18,
-                  spreadRadius: -2,
-                ),
-              ],
-      ),
+      radius: radius,
+      color: color,
+      gradient: gradient,
+      borderColor: borderColor,
+      glowColor: glow,
+      highlighted: glow != null,
       child: child,
-    );
-    if (onTap == null) return content;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(radius),
-        child: content,
-      ),
     );
   }
 }
@@ -316,6 +300,13 @@ class RadarPill extends StatelessWidget {
               ? Colors.transparent
               : (border ?? RadarTheme.stroke),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: selected ? 0.32 : 0.10),
+            blurRadius: selected ? 16 : 10,
+            spreadRadius: -3,
+          ),
+        ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -347,7 +338,7 @@ class RadarPill extends StatelessWidget {
       ),
     );
     if (onTap == null) return content;
-    return GestureDetector(onTap: onTap, child: content);
+    return RadarPressScale(onTap: onTap, child: content);
   }
 }
 
@@ -460,8 +451,9 @@ class LaserEdge extends StatelessWidget {
   }
 }
 
-/// Primary neon CTA — solid pitch green with the spec's lumen spread.
-class RadarPrimaryButton extends StatelessWidget {
+/// Primary neon CTA — solid pitch green with the spec's lumen spread,
+/// tactile press scale and Material ripple.
+class RadarPrimaryButton extends StatefulWidget {
   const RadarPrimaryButton({
     super.key,
     required this.label,
@@ -480,57 +472,88 @@ class RadarPrimaryButton extends StatelessWidget {
   final bool compactLabel;
 
   @override
+  State<RadarPrimaryButton> createState() => _RadarPrimaryButtonState();
+}
+
+class _RadarPrimaryButtonState extends State<RadarPrimaryButton> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    final button = Opacity(
+    final enabled = widget.onPressed != null;
+    final radius = BorderRadius.circular(10);
+    return Opacity(
       opacity: enabled ? 1 : 0.45,
-      child: Container(
-        height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: RadarTheme.radar,
-          borderRadius: BorderRadius.circular(RadarRadius.base),
-          boxShadow: enabled
-              ? [
-                  BoxShadow(
-                    color: RadarTheme.radar.withValues(alpha: 0.35),
-                    blurRadius: 18,
-                    spreadRadius: -2,
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 18, color: RadarTheme.onAccent),
-              const SizedBox(width: 7),
-            ],
-            Flexible(
-              child: Text(
-                label.toUpperCase(),
-                maxLines: 2,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: RadarType.heading(
-                  compactLabel ? 14 : 16,
-                  weight: FontWeight.w700,
-                  color: RadarTheme.onAccent,
-                  tracking: 0.6,
-                  height: 1.05,
+      child: AnimatedScale(
+        scale: _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOut,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: RadarTheme.radar,
+            borderRadius: radius,
+            boxShadow: enabled
+                ? [
+                    BoxShadow(
+                      color: RadarTheme.radar.withValues(
+                          alpha: _pressed ? 0.28 : 0.42),
+                      blurRadius: _pressed ? 12 : 22,
+                      spreadRadius: -2,
+                    ),
+                    BoxShadow(
+                      color: RadarTheme.info.withValues(alpha: 0.16),
+                      blurRadius: 26,
+                      spreadRadius: -6,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onPressed,
+              onHighlightChanged: (v) {
+                if (enabled && _pressed != v) setState(() => _pressed = v);
+              },
+              splashColor: Colors.white.withValues(alpha: 0.24),
+              highlightColor: Colors.white.withValues(alpha: 0.08),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  mainAxisSize:
+                      widget.expand ? MainAxisSize.max : MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (widget.icon != null) ...[
+                      Icon(widget.icon, size: 18, color: RadarTheme.onAccent),
+                      const SizedBox(width: 7),
+                    ],
+                    Flexible(
+                      child: Text(
+                        widget.label.toUpperCase(),
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: RadarType.heading(
+                          widget.compactLabel ? 14 : 16,
+                          weight: FontWeight.w700,
+                          color: RadarTheme.onAccent,
+                          tracking: 0.6,
+                          height: 1.05,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
-    );
-    return GestureDetector(
-      onTap: onPressed,
-      behavior: HitTestBehavior.opaque,
-      child: button,
     );
   }
 }
@@ -538,7 +561,7 @@ class RadarPrimaryButton extends StatelessWidget {
 /// Ghost telemetry button (cyan outline) or Pi-gold tint button.
 enum RadarGhostTone { cyan, gold, neutral }
 
-class RadarGhostButton extends StatelessWidget {
+class RadarGhostButton extends StatefulWidget {
   const RadarGhostButton({
     super.key,
     required this.label,
@@ -555,8 +578,15 @@ class RadarGhostButton extends StatelessWidget {
   final double height;
 
   @override
+  State<RadarGhostButton> createState() => _RadarGhostButtonState();
+}
+
+class _RadarGhostButtonState extends State<RadarGhostButton> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    final (fg, bg, line) = switch (tone) {
+    final (fg, bg, line) = switch (widget.tone) {
       RadarGhostTone.cyan => (
           RadarTheme.info,
           RadarTheme.info.withValues(alpha: 0.10),
@@ -573,39 +603,68 @@ class RadarGhostButton extends StatelessWidget {
           RadarTheme.stroke,
         ),
     };
-    return GestureDetector(
-      onTap: onPressed,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(RadarRadius.base),
-          border: Border.all(color: line),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 16, color: fg),
-              const SizedBox(width: 6),
+    final radius = BorderRadius.circular(10);
+    final enabled = widget.onPressed != null;
+    return Opacity(
+      opacity: enabled ? 1 : 0.5,
+      child: AnimatedScale(
+        scale: _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOut,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: radius,
+            border: Border.all(color: line),
+            boxShadow: [
+              BoxShadow(
+                color: fg.withValues(alpha: _pressed ? 0.22 : 0.10),
+                blurRadius: _pressed ? 10 : 16,
+                spreadRadius: -4,
+              ),
             ],
-            Flexible(
-              child: Text(
-                label.toUpperCase(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: RadarType.heading(
-                  15,
-                  weight: FontWeight.w700,
-                  color: fg,
-                  tracking: 0.5,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onPressed,
+              onHighlightChanged: (v) {
+                if (enabled && _pressed != v) setState(() => _pressed = v);
+              },
+              splashColor: fg.withValues(alpha: 0.16),
+              highlightColor: fg.withValues(alpha: 0.06),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (widget.icon != null) ...[
+                      Icon(widget.icon, size: 16, color: fg),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        widget.label.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: RadarType.heading(
+                          15,
+                          weight: FontWeight.w700,
+                          color: fg,
+                          tracking: 0.5,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

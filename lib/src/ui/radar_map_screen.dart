@@ -109,7 +109,7 @@ class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
     );
 
     return Scaffold(
-      backgroundColor: RadarTheme.ink,
+      backgroundColor: Colors.transparent,
       body: Column(
         children: [
           RadarTopBar(
@@ -840,7 +840,7 @@ class _PitchPin extends StatelessWidget {
                       style: RadarType.heading(
                         16,
                         weight: FontWeight.w600,
-                        color: const Color(0xFFF0FFEE),
+                        color: RadarTheme.textPrimary,
                         height: 1.0,
                       ),
                     ),
@@ -1227,7 +1227,7 @@ class _PitchIntelSheet extends StatelessWidget {
                       style: RadarType.heading(
                         24,
                         weight: FontWeight.w700,
-                        color: const Color(0xFFF0FFEE),
+                        color: RadarTheme.textPrimary,
                         tracking: 0.6,
                         height: 1.05,
                       ),
@@ -1387,7 +1387,7 @@ class _PlayerTelemetry extends StatelessWidget {
                         style: RadarType.heading(
                           19,
                           weight: FontWeight.w600,
-                          color: const Color(0xFFF0FFEE),
+                          color: RadarTheme.textPrimary,
                           height: 1.0,
                         ),
                       ),

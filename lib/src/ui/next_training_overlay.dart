@@ -166,7 +166,7 @@ class NextTrainingOverlayCard extends StatelessWidget {
             style: RadarType.heading(
               19,
               weight: FontWeight.w700,
-              color: const Color(0xFFF0FFEE),
+              color: RadarTheme.textPrimary,
               tracking: 0.9,
               height: 1.05,
             ),

@@ -8,6 +8,7 @@ import '../models/user_profile.dart';
 import '../state/auth_controller.dart';
 import '../state/radar_providers.dart';
 import 'design/radar_design.dart';
+import 'design/radar_glow.dart';
 import 'profile_hub_screen.dart';
 import 'radar_theme.dart';
 import 'radar_top_bar.dart';
@@ -63,7 +64,8 @@ class ReviewRoomScreen extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: RadarTheme.ink,
-      body: Column(
+      body: RadarAtmosphere(
+        child: Column(
         children: [
           RadarTopBar(
             onAvatarTap: () => Navigator.of(context).push(
@@ -95,6 +97,7 @@ class ReviewRoomScreen extends ConsumerWidget {
                   ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -406,7 +409,7 @@ class _MissionHeader extends StatelessWidget {
                               style: RadarType.bodySm.copyWith(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: const Color(0xFFF0FFEE),
+                                color: RadarTheme.textPrimary,
                               ),
                             ),
                           ),

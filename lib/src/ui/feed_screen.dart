@@ -105,13 +105,13 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     // excludes every post, a session-only scope, or an empty feed.
     if (posts.isNotEmpty) {
       return Scaffold(
-        backgroundColor: RadarTheme.ink,
+        backgroundColor: Colors.transparent,
         body: _buildReels(posts),
       );
     }
 
     return Scaffold(
-      backgroundColor: RadarTheme.ink,
+      backgroundColor: Colors.transparent,
       body: Column(
         children: [
           // The tab's one header bar, pinned at the very top of the screen

@@ -16,6 +16,7 @@ import '../state/auth_controller.dart';
 import '../state/radar_providers.dart';
 import '../supabase/supabase_config.dart';
 import 'design/radar_design.dart';
+import 'design/radar_glow.dart';
 import 'radar_theme.dart';
 import 'review_room_screen.dart';
 
@@ -155,7 +156,8 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         secondaryIcon: Icons.folder_open,
         onSecondary: _cameraBusy ? null : _pickClip,
       ),
-      body: Column(
+      body: RadarAtmosphere(
+        child: Column(
         children: [
           _HudHeader(bounty: b, onBack: () => Navigator.of(context).maybePop()),
           _StepRail(
@@ -235,6 +237,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -997,17 +1000,18 @@ class HowToFilmPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: RadarTheme.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(RadarRadius.card),
-        side: BorderSide(color: RadarTheme.stroke),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return RadarGlowCard(
+      radius: RadarRadius.card,
+      glowColor: RadarTheme.info,
+      padding: EdgeInsets.zero,
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           initiallyExpanded: initiallyExpanded,
+          backgroundColor: Colors.transparent,
+          collapsedBackgroundColor: Colors.transparent,
+          shape: const Border(),
+          collapsedShape: const Border(),
           dense: true,
           visualDensity: const VisualDensity(vertical: -2),
           tilePadding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1147,10 +1151,37 @@ class _ActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = RadarTheme.current.isDark;
     return Container(
       decoration: BoxDecoration(
-        color: RadarTheme.panelLowest,
-        border: Border(top: BorderSide(color: RadarTheme.stroke)),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? [
+                  const Color(0xFF0B1424).withValues(alpha: 0.94),
+                  const Color(0xFF070B16).withValues(alpha: 0.98),
+                ]
+              : [
+                  const Color(0xFFEEF3F5).withValues(alpha: 0.96),
+                  const Color(0xFFF5F7F2).withValues(alpha: 0.98),
+                ],
+        ),
+        border: Border(
+          top: BorderSide(
+            color: dark
+                ? RadarTheme.info.withValues(alpha: 0.28)
+                : RadarTheme.stroke,
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (dark ? RadarTheme.info : const Color(0xFF5B6CFF))
+                .withValues(alpha: dark ? 0.14 : 0.06),
+            blurRadius: 22,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: SafeArea(
         top: false,
@@ -1219,8 +1250,30 @@ class _HudHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = RadarTheme.current.isDark;
     return Container(
-      color: RadarTheme.panelLowest,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? [
+                  const Color(0xFF070B16).withValues(alpha: 0.98),
+                  const Color(0xFF0B1424).withValues(alpha: 0.86),
+                ]
+              : [
+                  const Color(0xFFF5F7F2).withValues(alpha: 0.98),
+                  const Color(0xFFEEF3F5).withValues(alpha: 0.90),
+                ],
+        ),
+        border: Border(
+          bottom: BorderSide(
+            color: dark
+                ? RadarTheme.info.withValues(alpha: 0.14)
+                : RadarTheme.stroke,
+          ),
+        ),
+      ),
       child: SafeArea(
         bottom: false,
         child: Padding(
@@ -1257,10 +1310,19 @@ class _HudHeader extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
-                  color: RadarTheme.gold.withValues(alpha: 0.15),
+                  color: RadarTheme.current.isDark
+                      ? RadarTheme.gold.withValues(alpha: 0.15)
+                      : const Color(0xFFFFF8E6),
                   borderRadius: BorderRadius.circular(999),
                   border:
-                      Border.all(color: RadarTheme.gold.withValues(alpha: 0.5)),
+                      Border.all(color: RadarTheme.gold.withValues(alpha: 0.55)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: RadarTheme.gold.withValues(alpha: 0.26),
+                      blurRadius: 14,
+                      spreadRadius: -3,
+                    ),
+                  ],
                 ),
                 child: Row(
                   children: [
@@ -1305,8 +1367,20 @@ class _StepRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = RadarTheme.current.isDark;
     return Container(
-      color: RadarTheme.panelLowest,
+      decoration: BoxDecoration(
+        color: dark
+            ? const Color(0xFF0B1424).withValues(alpha: 0.55)
+            : const Color(0xFFEEF3F5).withValues(alpha: 0.72),
+        border: Border(
+          bottom: BorderSide(
+            color: dark
+                ? RadarTheme.info.withValues(alpha: 0.10)
+                : RadarTheme.stroke,
+          ),
+        ),
+      ),
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Row(
         children: [
@@ -1345,6 +1419,16 @@ class _StepRail extends StatelessWidget {
                                       ? RadarTheme.radar
                                       : RadarTheme.stroke),
                             ),
+                            boxShadow: active == i + 1 || done.contains(i + 1)
+                                ? [
+                                    BoxShadow(
+                                      color: RadarTheme.radar.withValues(
+                                          alpha: active == i + 1 ? 0.42 : 0.24),
+                                      blurRadius: active == i + 1 ? 14 : 8,
+                                      spreadRadius: -2,
+                                    ),
+                                  ]
+                                : null,
                           ),
                           child: done.contains(i + 1)
                               ? Icon(Icons.check,

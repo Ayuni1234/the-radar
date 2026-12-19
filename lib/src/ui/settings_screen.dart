@@ -9,6 +9,7 @@ import '../state/radar_providers.dart';
 import '../state/theme_controller.dart';
 import '../supabase/supabase_config.dart';
 import 'radar_theme.dart';
+import 'design/radar_glow.dart';
 import 'docs_center_screen.dart';
 import 'sync_center_screen.dart';
 import 'system_health_screen.dart';
@@ -96,7 +97,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(width: 6),
         ],
       ),
-      body: ListView(
+      body: RadarAtmosphere(
+        child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         children: [
           _IdentityCard(session: session, profile: mine, live: live),
@@ -132,6 +134,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 30),
         ],
+      ),
       ),
     );
   }
@@ -809,4 +812,12 @@ BoxDecoration _card() => BoxDecoration(
       color: RadarTheme.panel,
       borderRadius: BorderRadius.circular(16),
       border: Border.all(color: RadarTheme.stroke),
+      boxShadow: [
+        BoxShadow(
+          color: RadarTheme.info.withValues(
+              alpha: RadarTheme.current.isDark ? 0.10 : 0.05),
+          blurRadius: 18,
+          spreadRadius: -4,
+        ),
+      ],
     );

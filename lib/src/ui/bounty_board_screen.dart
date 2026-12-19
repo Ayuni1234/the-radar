@@ -13,6 +13,7 @@ import '../state/radar_providers.dart';
 import 'blind_test_screen.dart';
 import 'bounty_fulfillment_flow.dart';
 import 'design/radar_design.dart';
+import 'design/radar_glow.dart';
 import 'match_analytics_screen.dart';
 import 'radar_theme.dart';
 import 'radar_top_bar.dart';
@@ -102,10 +103,29 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
       return da.compareTo(db);
     });
     final onDeviceGps = _deviceLat != null && _deviceLon != null;
+    // Highlight the closest open Most needed task (fall back to the closest
+    // non-full task) so the top card carries the glowing active treatment.
+    var highlightIndex = -1;
+    for (var i = 0; i < scored.length; i++) {
+      final b = scored[i].$1;
+      if (!b.isFull && !b.isClaimed) {
+        highlightIndex = i;
+        break;
+      }
+    }
+    if (highlightIndex < 0) {
+      for (var i = 0; i < scored.length; i++) {
+        if (!scored[i].$1.isFull) {
+          highlightIndex = i;
+          break;
+        }
+      }
+    }
 
     return Scaffold(
       backgroundColor: RadarTheme.ink,
-      body: RefreshIndicator(
+      body: RadarAtmosphere(
+        child: RefreshIndicator(
         color: RadarTheme.radar,
         backgroundColor: RadarTheme.panel,
         onRefresh: _refresh,
@@ -143,6 +163,8 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
+                  const HowToFilmPanel(),
+                  const SizedBox(height: 12),
                   if (scored.isEmpty)
                     _EmptyBounties(
                       onPost: () => showPostBountySheet(context),
@@ -154,12 +176,10 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
                         child: _BountyTaskCard(
                           bounty: entry.$1,
                           distanceKm: entry.$2,
-                          nearest: i == 0 && entry.$2 != null,
+                          highlighted: i == highlightIndex && entry.$2 != null,
                         ),
                       ),
                   const SizedBox(height: 4),
-                  const HowToFilmPanel(),
-                  const SizedBox(height: 12),
                   const _HowOperatorBountiesWork(),
                   const SizedBox(height: 12),
                   Center(
@@ -174,6 +194,7 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -273,7 +294,7 @@ class _BoardHeader extends StatelessWidget {
                 style: RadarType.heading(
                   21,
                   weight: FontWeight.w700,
-                  color: const Color(0xFFF0FFEE),
+                  color: RadarTheme.textPrimary,
                   tracking: 0.6,
                 ),
               ),
@@ -328,8 +349,20 @@ class _EscrowBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: RadarTheme.panelHigh,
+        color: RadarTheme.current.isDark
+            ? RadarTheme.panelHigh
+            : const Color(0xFFFFF8E6),
         borderRadius: BorderRadius.circular(RadarRadius.card),
+        border: Border.all(
+          color: RadarTheme.gold.withValues(alpha: 0.45),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: RadarTheme.gold.withValues(alpha: 0.22),
+            blurRadius: 14,
+            spreadRadius: -3,
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -393,7 +426,14 @@ class _BountyStatusPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: fill,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.55), width: 1.1),
+        border: Border.all(color: color.withValues(alpha: 0.62), width: 1.1),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: 0.20),
+            blurRadius: 10,
+            spreadRadius: -3,
+          ),
+        ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -447,12 +487,12 @@ class _BountyTaskCard extends ConsumerStatefulWidget {
   const _BountyTaskCard({
     required this.bounty,
     required this.distanceKm,
-    required this.nearest,
+    required this.highlighted,
   });
 
   final StreamBounty bounty;
   final double? distanceKm;
-  final bool nearest;
+  final bool highlighted;
 
   @override
   ConsumerState<_BountyTaskCard> createState() => _BountyTaskCardState();
@@ -474,30 +514,33 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
     final km = widget.distanceKm;
     final distanceLabel =
         km == null ? null : '${km.toStringAsFixed(1)} km away';
+    final active = widget.highlighted && !full;
     final action = full
         ? 'Full for now'
-        : (b.isClaimed ? 'Open active task' : 'Open task & start filming');
+        : (b.isClaimed
+            ? 'Open active task'
+            : (active ? 'Record & Earn' : 'Open task & start filming'));
 
     return Opacity(
       opacity: full ? 0.68 : 1,
-      child: Material(
-        color: RadarTheme.panel,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(RadarRadius.sheet),
-          side: BorderSide(
-            color: widget.nearest && !full
-                ? RadarTheme.radar.withValues(alpha: 0.5)
-                : RadarTheme.stroke,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: _busy ? null : () => _open(b),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+      child: RadarGlowCard(
+        onTap: _busy ? null : () => _open(b),
+        radius: RadarRadius.sheet,
+        highlighted: active,
+        glowColor: active ? RadarTheme.info : RadarTheme.radar,
+        padding: const EdgeInsets.all(14),
+        child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (active) ...[
+                  RadarCaps(
+                    'TOP TASK · ACTIVE / HIGHLIGHTED',
+                    size: 8,
+                    color: RadarTheme.info,
+                    tracking: 0.8,
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Row(
                   children: [
                     Expanded(
@@ -573,20 +616,42 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
                   decoration: BoxDecoration(
                     color: full
                         ? RadarTheme.panelHigh
-                        : RadarTheme.radar.withValues(alpha: 0.12),
+                        : (active
+                            ? RadarTheme.info.withValues(alpha: 0.16)
+                            : RadarTheme.radar.withValues(alpha: 0.12)),
                     borderRadius: BorderRadius.circular(RadarRadius.card),
                     border: Border.all(
                       color: full
                           ? RadarTheme.stroke
-                          : RadarTheme.radar.withValues(alpha: 0.3),
+                          : (active
+                              ? RadarTheme.info.withValues(alpha: 0.55)
+                              : RadarTheme.radar.withValues(alpha: 0.3)),
                     ),
+                    boxShadow: full
+                        ? null
+                        : [
+                            BoxShadow(
+                              color: (active
+                                      ? RadarTheme.info
+                                      : RadarTheme.radar)
+                                  .withValues(alpha: active ? 0.22 : 0.10),
+                              blurRadius: active ? 16 : 10,
+                              spreadRadius: -4,
+                            ),
+                          ],
                   ),
                   child: Row(
                     children: [
                       Icon(
-                        full ? Icons.block : Icons.play_arrow_rounded,
+                        full
+                            ? Icons.block
+                            : (active
+                                ? Icons.videocam_rounded
+                                : Icons.play_arrow_rounded),
                         size: 16,
-                        color: full ? RadarTheme.textFaint : RadarTheme.radar,
+                        color: full
+                            ? RadarTheme.textFaint
+                            : (active ? RadarTheme.info : RadarTheme.radar),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -596,7 +661,7 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
                           overflow: TextOverflow.ellipsis,
                           style: RadarType.capsTight.copyWith(
                             fontSize: 9.5,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                             color: full
                                 ? RadarTheme.textFaint
                                 : RadarTheme.textPrimary,
@@ -613,8 +678,6 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
                 ),
               ],
             ),
-          ),
-        ),
       ),
     );
   }
@@ -666,7 +729,7 @@ class _HowOperatorBountiesWork extends StatelessWidget {
                   style: RadarType.heading(
                     17,
                     weight: FontWeight.w600,
-                    color: const Color(0xFFF0FFEE),
+                    color: RadarTheme.textPrimary,
                     tracking: 0.6,
                   ),
                 ),

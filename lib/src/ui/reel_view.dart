@@ -296,7 +296,7 @@ class _IdentityBlock extends StatelessWidget {
                   style: RadarType.heading(
                     compact ? 26 : 30,
                     weight: FontWeight.w800,
-                    color: const Color(0xFFF0FFEE),
+                    color: RadarTheme.textPrimary,
                     tracking: 0.9,
                     height: 1.0,
                   ),

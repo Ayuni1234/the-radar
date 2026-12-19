@@ -61,7 +61,7 @@ class PlayerPassportScreen extends ConsumerWidget {
     final player = subject;
     if (player == null) {
       return Scaffold(
-        backgroundColor: RadarTheme.ink,
+        backgroundColor: Colors.transparent,
         body: Column(
           children: [
             RadarTopBar(
@@ -104,7 +104,7 @@ class PlayerPassportScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      backgroundColor: RadarTheme.ink,
+      backgroundColor: Colors.transparent,
       body: Column(
         children: [
           RadarTopBar(
@@ -332,7 +332,7 @@ class _PassportHero extends StatelessWidget {
                       style: RadarType.heading(
                         26,
                         weight: FontWeight.w700,
-                        color: const Color(0xFFF0FFEE),
+                        color: RadarTheme.textPrimary,
                         tracking: 0.6,
                         height: 1.0,
                       ),
@@ -612,7 +612,7 @@ class _SpecTile extends StatelessWidget {
               style: RadarType.heading(
                 17,
                 weight: FontWeight.w600,
-                color: const Color(0xFFF0FFEE),
+                color: RadarTheme.textPrimary,
                 height: 1.0,
               ),
             ),
@@ -723,7 +723,7 @@ class _TacticalPolygon extends StatelessWidget {
                   style: RadarType.heading(
                     17,
                     weight: FontWeight.w600,
-                    color: const Color(0xFFF0FFEE),
+                    color: RadarTheme.textPrimary,
                     tracking: 0.6,
                   ),
                 ),
@@ -976,7 +976,7 @@ class _BroadcastNode extends StatelessWidget {
                 style: RadarType.heading(
                   21,
                   weight: FontWeight.w700,
-                  color: const Color(0xFFF0FFEE),
+                  color: RadarTheme.textPrimary,
                   tracking: 0.5,
                   height: 1.05,
                 ),
@@ -1234,7 +1234,7 @@ class _VerifiedReels extends StatelessWidget {
                 style: RadarType.heading(
                   17,
                   weight: FontWeight.w600,
-                  color: const Color(0xFFF0FFEE),
+                  color: RadarTheme.textPrimary,
                   tracking: 0.6,
                 ),
               ),
