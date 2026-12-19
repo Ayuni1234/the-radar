@@ -139508,7 +139508,7 @@ q=r}else{r=$.c
 r=r.a?r.ay:r.at
 q=r}}r=k.d
 p=r==null?i.f:B.e.R(r,1)+" km away"
-r=A.h(i.d,j,1,B.q,j,j,A.w(j,j,$.c.x,j,j,j,j,j,"Barlow Condensed",j,j,17,j,j,B.z,j,1.1,!0,j,0.3,j,j,j,j,j,j),j,j,j)
+r=A.h(i.d,j,2,B.q,j,j,A.w(j,j,$.c.x,j,j,j,j,j,"Barlow Condensed",j,j,17,j,j,B.z,j,1.1,!0,j,0.3,j,j,j,j,j,j),j,j,j)
 o=$.c.ch
 n=t.p
 o=A.E(A.a([A.a_(B.r0,o,j,12),B.f8,new A.c3(1,B.a9,A.h(p,j,1,B.q,j,j,B.K.fC(o,10.5,B.a_),j,j,j),j),B.ab,new A.c3(1,B.a9,A.h(s,j,1,B.q,j,j,B.aT.bW(q,8.5),j,j,j),j)],n),B.i,B.f,B.h,0,j,j)
@@ -139544,7 +139544,7 @@ if(j==null)j=l.c
 k=n.d
 if(k==null){k=l.as
 s=k==null?"No GPS fix":k}else{r=l.gf3()?"LIVE NOW":l.b.c
-s=A.k(k)+" km away \xb7 "+r}k=A.h(j.toUpperCase(),m,1,B.q,m,m,A.w(m,m,$.c.x,m,m,m,m,m,"Barlow Condensed",m,m,18,m,m,B.z,m,1.05,!0,m,0.4,m,m,m,m,m,m),m,m,m)
+s=A.k(k)+" km away \xb7 "+r}k=A.h(j.toUpperCase(),m,2,B.q,m,m,A.w(m,m,$.c.x,m,m,m,m,m,"Barlow Condensed",m,m,18,m,m,B.z,m,1.05,!0,m,0.4,m,m,m,m,m,m),m,m,m)
 r=$.c
 q=A.W(999)
 p=t.p
