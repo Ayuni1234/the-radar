@@ -1567,7 +1567,7 @@ class _BountyPreview extends StatelessWidget {
             children: [
               Text(
                 bounty.title,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: RadarType.heading(
                   17,
@@ -1757,7 +1757,7 @@ class _EventPreview extends StatelessWidget {
                   Flexible(
                     child: Text(
                       title.toUpperCase(),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: RadarType.heading(
                         18,

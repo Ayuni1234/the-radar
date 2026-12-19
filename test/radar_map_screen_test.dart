@@ -265,6 +265,13 @@ void main() {
 
     expect(container.read(selectedBountyProvider), 'b-nearest-open');
     expect(find.text('Mile 4 Stadium · U17 Winger footage'), findsOneWidget);
+    // Long bounty names wrap to two lines instead of being clipped.
+    expect(
+      tester
+          .widget<Text>(find.text('Mile 4 Stadium · U17 Winger footage'))
+          .maxLines,
+      2,
+    );
     expect(find.textContaining('0.0 km away'), findsOneWidget);
     expect(find.text('8 π reward'), findsOneWidget);
     expect(find.text('RECORD & EARN'), findsOneWidget);
