@@ -169,15 +169,16 @@ class _RadarGlowCardState extends State<RadarGlowCard> {
           blurRadius: 26,
           spreadRadius: -2,
         ),
-      BoxShadow(
-        color: glow.withValues(
-          alpha: dark
-              ? (widget.highlighted ? 0.16 : widget.glowStrength * 0.35)
-              : (widget.highlighted ? 0.10 : widget.glowStrength * 0.18),
+      if (widget.highlighted || widget.glowStrength > 0)
+        BoxShadow(
+          color: glow.withValues(
+            alpha: dark
+                ? (widget.highlighted ? 0.16 : widget.glowStrength * 0.35)
+                : (widget.highlighted ? 0.10 : widget.glowStrength * 0.18),
+          ),
+          blurRadius: widget.highlighted ? 18 : 12,
+          spreadRadius: -4,
         ),
-        blurRadius: widget.highlighted ? 18 : 12,
-        spreadRadius: -4,
-      ),
     ];
 
     return Semantics(
@@ -187,8 +188,8 @@ class _RadarGlowCardState extends State<RadarGlowCard> {
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOut,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
             color: gradient == null ? base : null,
             gradient: gradient,

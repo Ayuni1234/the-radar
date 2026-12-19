@@ -37,6 +37,16 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
   double? _deviceLat;
   double? _deviceLon;
 
+  /// The bounty card that currently carries the glow, selected tag and primary
+  /// CTA. Null until the user taps a card; the nearest open bounty is used as
+  /// the starting selection once the list is loaded.
+  String? selectedBountyId;
+
+  void _selectBounty(String id) {
+    if (selectedBountyId == id) return;
+    setState(() => selectedBountyId = id);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -121,6 +131,12 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
         }
       }
     }
+    final defaultSelection = highlightIndex >= 0 && scored[highlightIndex].$2 != null
+        ? scored[highlightIndex].$1.id
+        : null;
+    final hasStoredSelection = selectedBountyId != null &&
+        scored.any((e) => e.$1.id == selectedBountyId && !e.$1.isFull);
+    final activeId = hasStoredSelection ? selectedBountyId : defaultSelection;
 
     return Scaffold(
       backgroundColor: RadarTheme.ink,
@@ -170,13 +186,14 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
                       onPost: () => showPostBountySheet(context),
                     )
                   else
-                    for (final (i, entry) in scored.indexed)
+                    for (final entry in scored)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _BountyTaskCard(
                           bounty: entry.$1,
                           distanceKm: entry.$2,
-                          highlighted: i == highlightIndex && entry.$2 != null,
+                          selected: entry.$1.id == activeId,
+                          onSelected: () => _selectBounty(entry.$1.id),
                         ),
                       ),
                   const SizedBox(height: 4),
@@ -487,12 +504,14 @@ class _BountyTaskCard extends ConsumerStatefulWidget {
   const _BountyTaskCard({
     required this.bounty,
     required this.distanceKm,
-    required this.highlighted,
+    required this.selected,
+    required this.onSelected,
   });
 
   final StreamBounty bounty;
   final double? distanceKm;
-  final bool highlighted;
+  final bool selected;
+  final VoidCallback onSelected;
 
   @override
   ConsumerState<_BountyTaskCard> createState() => _BountyTaskCardState();
@@ -514,33 +533,43 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
     final km = widget.distanceKm;
     final distanceLabel =
         km == null ? null : '${km.toStringAsFixed(1)} km away';
-    final active = widget.highlighted && !full;
+    final active = widget.selected && !full;
+    final dark = RadarTheme.current.isDark;
+    final activeFg = dark ? const Color(0xFF002B33) : Colors.white;
     final action = full
         ? 'Full for now'
-        : (b.isClaimed
-            ? 'Open active task'
-            : (active ? 'Record & Earn' : 'Open task & start filming'));
+        : active
+            ? (b.isClaimed ? 'Open active task' : 'Record & Earn')
+            : 'View task';
 
     return Opacity(
       opacity: full ? 0.68 : 1,
       child: RadarGlowCard(
-        onTap: _busy ? null : () => _open(b),
+        onTap: _busy ? null : _handleTap,
         radius: RadarRadius.sheet,
         highlighted: active,
-        glowColor: active ? RadarTheme.info : RadarTheme.radar,
+        glowColor: RadarTheme.info,
+        glowStrength: active ? 0.22 : 0.0,
         padding: const EdgeInsets.all(14),
         child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (active) ...[
-                  RadarCaps(
-                    'TOP TASK · ACTIVE / HIGHLIGHTED',
-                    size: 8,
-                    color: RadarTheme.info,
-                    tracking: 0.8,
-                  ),
-                  const SizedBox(height: 8),
-                ],
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: active
+                      ? Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: RadarCaps(
+                            'SELECTED TASK • ACTIVE',
+                            size: 8,
+                            color: RadarTheme.info,
+                            tracking: 0.8,
+                          ),
+                        )
+                      : const SizedBox(width: double.infinity),
+                ),
                 Row(
                   children: [
                     Expanded(
@@ -609,49 +638,53 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
                   ],
                 ),
                 const SizedBox(height: 11),
-                Container(
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
                   width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: 12, vertical: active ? 11 : 9),
                   decoration: BoxDecoration(
-                    color: full
-                        ? RadarTheme.panelHigh
-                        : (active
-                            ? RadarTheme.info.withValues(alpha: 0.16)
-                            : RadarTheme.radar.withValues(alpha: 0.12)),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: active
+                          ? [RadarTheme.info, RadarTheme.cyanDeep]
+                          : [RadarTheme.panelHigh, RadarTheme.panelHigh],
+                    ),
                     borderRadius: BorderRadius.circular(RadarRadius.card),
                     border: Border.all(
-                      color: full
-                          ? RadarTheme.stroke
-                          : (active
-                              ? RadarTheme.info.withValues(alpha: 0.55)
-                              : RadarTheme.radar.withValues(alpha: 0.3)),
+                      color: active
+                          ? RadarTheme.info.withValues(alpha: 0.8)
+                          : RadarTheme.stroke,
                     ),
-                    boxShadow: full
-                        ? null
-                        : [
+                    boxShadow: active
+                        ? [
                             BoxShadow(
-                              color: (active
-                                      ? RadarTheme.info
-                                      : RadarTheme.radar)
-                                  .withValues(alpha: active ? 0.22 : 0.10),
-                              blurRadius: active ? 16 : 10,
-                              spreadRadius: -4,
+                              color: RadarTheme.info.withValues(
+                                  alpha: dark ? 0.40 : 0.24),
+                              blurRadius: 18,
+                              spreadRadius: -2,
                             ),
-                          ],
+                          ]
+                        : null,
                   ),
                   child: Row(
                     children: [
                       Icon(
                         full
                             ? Icons.block
-                            : (active
-                                ? Icons.videocam_rounded
-                                : Icons.play_arrow_rounded),
+                            : active
+                                ? (b.isClaimed
+                                    ? Icons.outbox_outlined
+                                    : Icons.videocam_rounded)
+                                : Icons.play_circle_outline,
                         size: 16,
                         color: full
                             ? RadarTheme.textFaint
-                            : (active ? RadarTheme.info : RadarTheme.radar),
+                            : active
+                                ? activeFg
+                                : RadarTheme.textDim,
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -660,19 +693,31 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: RadarType.capsTight.copyWith(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
+                            fontSize: active ? 10.5 : 9.5,
+                            fontWeight:
+                                active ? FontWeight.w800 : FontWeight.w600,
                             color: full
                                 ? RadarTheme.textFaint
-                                : RadarTheme.textPrimary,
+                                : active
+                                    ? activeFg
+                                    : RadarTheme.textDim,
                           ),
                         ),
                       ),
-                      Icon(
-                        Icons.chevron_right,
-                        size: 18,
-                        color: full ? RadarTheme.textFaint : RadarTheme.textDim,
-                      ),
+                      if (!active && !full)
+                        Icon(
+                          Icons.chevron_right,
+                          size: 18,
+                          color: RadarTheme.textFaint,
+                        ),
+                      if (active)
+                        Icon(
+                          b.isClaimed
+                              ? Icons.chevron_right
+                              : Icons.play_arrow_rounded,
+                          size: 18,
+                          color: activeFg,
+                        ),
                     ],
                   ),
                 ),
@@ -680,6 +725,25 @@ class _BountyTaskCardState extends ConsumerState<_BountyTaskCard> {
             ),
       ),
     );
+  }
+
+  void _handleTap() {
+    if (_busy) return;
+    final b = widget.bounty;
+    if (b.isFull || widget.selected) {
+      _open(b);
+      return;
+    }
+    widget.onSelected();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.12,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    });
   }
 
   Future<void> _open(StreamBounty b) async {
