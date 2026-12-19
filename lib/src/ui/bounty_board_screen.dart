@@ -9,6 +9,7 @@ import '../data/location_service.dart';
 import '../models/stream_bounty.dart';
 import '../pi/pi_service.dart' show PiPaymentPhase;
 import '../state/auth_controller.dart';
+import '../state/bounty_selection.dart';
 import '../state/radar_providers.dart';
 import 'blind_test_screen.dart';
 import 'bounty_fulfillment_flow.dart';
@@ -38,13 +39,11 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
   double? _deviceLon;
 
   /// The bounty card that currently carries the glow, selected tag and primary
-  /// CTA. Null until the user taps a card; the nearest open bounty is used as
-  /// the starting selection once the list is loaded.
-  String? selectedBountyId;
-
+  /// CTA. Shared with the Radar Map so a tapped map pin highlights the same
+  /// card here. Null until the user picks one or a map pin is tapped; the
+  /// nearest open bounty is used as the starting highlight.
   void _selectBounty(String id) {
-    if (selectedBountyId == id) return;
-    setState(() => selectedBountyId = id);
+    ref.read(selectedBountyProvider.notifier).select(id);
   }
 
   @override
@@ -134,6 +133,7 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
     final defaultSelection = highlightIndex >= 0 && scored[highlightIndex].$2 != null
         ? scored[highlightIndex].$1.id
         : null;
+    final selectedBountyId = ref.watch(selectedBountyProvider);
     final hasStoredSelection = selectedBountyId != null &&
         scored.any((e) => e.$1.id == selectedBountyId && !e.$1.isFull);
     final activeId = hasStoredSelection ? selectedBountyId : defaultSelection;

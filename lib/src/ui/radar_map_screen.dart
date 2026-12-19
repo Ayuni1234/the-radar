@@ -1,18 +1,25 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../main.dart' show HomeShell;
+import '../data/location_service.dart';
 import '../models/enums.dart';
 import '../models/feed_post.dart' as feed_geo;
 import '../models/radar_event.dart';
 import '../models/stream_bounty.dart';
 import '../models/user_profile.dart';
+import '../state/age_verification.dart';
 import '../state/auth_controller.dart';
+import '../state/bounty_selection.dart';
 import '../state/map_focus.dart';
 import '../state/radar_providers.dart';
 import 'bounty_board_screen.dart';
+import 'bounty_fulfillment_flow.dart';
 import 'design/radar_design.dart';
 import 'event_composer_screen.dart';
 import 'profile_hub_screen.dart';
@@ -20,13 +27,14 @@ import 'radar_theme.dart';
 import 'radar_top_bar.dart';
 import 'search_screen.dart';
 
-/// Live Radar — the uploaded "Live Pitch Map" design.
-///
-/// A nocturnal tactical canvas (grid, range rings, rotating sweep) with the
-/// spec's pin treatments, a search/filter header, and the pitch-intel drawer
-/// underneath. Pins come from the same event + bounty providers the rest of
-/// the app uses, so the Discover deep link lands on the host's pin with their
-/// intel already open.
+/// Default map centre when no GPS fix or regional base is available:
+/// Limbe, Cameroon.
+const double _kDefaultLat = 4.0227;
+const double _kDefaultLon = 9.1992;
+
+/// Live Radar — full-viewport real map (OpenStreetMap / CARTO tiles) with
+/// pitch pins, bounty markers, geofence radius circles and a collapsible
+/// pitch/bounty preview sheet.
 class RadarMapScreen extends ConsumerStatefulWidget {
   const RadarMapScreen({super.key});
 
@@ -35,81 +43,283 @@ class RadarMapScreen extends ConsumerStatefulWidget {
 }
 
 class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
-  RadarEvent? _selected;
-  final TextEditingController _searchCtrl = TextEditingController(
-    text: 'Hackney Marshes & Mabley Green',
-  );
+  final MapController _mapController = MapController();
+  final TextEditingController _searchCtrl = TextEditingController();
+
   int _filter = 0;
   int _seenFocus = 0;
+  bool _sheetExpanded = false;
+  bool _mapReady = false;
+  bool _autoFramed = false;
+  bool _showGeofences = true;
+  double _dragDelta = 0;
+  double _mapHeight = 620;
+
+  String? _selectedEventId;
+  String? _lastBountySelection;
+
+  double? _deviceLat;
+  double? _deviceLon;
+  ({LatLng center, double zoom})? _pendingCamera;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _locateDevice());
+  }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _mapController.dispose();
     super.dispose();
+  }
+
+  /// Ask for a device GPS fix; the map falls back to the regional base (or
+  /// Limbe, Cameroon) when permission is denied or no fix arrives.
+  Future<void> _locateDevice() async {
+    try {
+      final here = await LocationService.instance.getCurrent();
+      if (!mounted) return;
+      setState(() {
+        _deviceLat = here.lat;
+        _deviceLon = here.lon;
+      });
+    } catch (_) {
+      // Permission denied or no fix: keep the regional base coordinates.
+    }
+  }
+
+  ({double lat, double lon}) _origin(RadarSession? session) {
+    final lat = _deviceLat ?? session?.viewerLatitude;
+    final lon = _deviceLon ?? session?.viewerLongitude;
+    if (lat != null && lon != null) return (lat: lat, lon: lon);
+    return (lat: _kDefaultLat, lon: _kDefaultLon);
+  }
+
+  String _regionLabel(RadarSession? session, ({double lat, double lon}) origin) {
+    final label = (session?.regionLabel ?? '').trim();
+    final deviceFix = _deviceLat != null && _deviceLon != null;
+    if (deviceFix) {
+      final near = coarseFixLabel(origin.lat, origin.lon);
+      if (near != null) return near;
+      return 'GPS ${origin.lat.toStringAsFixed(3)}, ${origin.lon.toStringAsFixed(3)}';
+    }
+    if (label.isNotEmpty) return label;
+    return 'Limbe, Cameroon';
+  }
+
+  String _coordLabel(double lat, double lon) {
+    final ns = lat >= 0 ? 'N' : 'S';
+    final ew = lon >= 0 ? 'E' : 'W';
+    return '${lat.abs().toStringAsFixed(4)}° $ns, ${lon.abs().toStringAsFixed(4)}° $ew';
+  }
+
+  ({LatLng center, double zoom}) _frameTarget(
+    ({double lat, double lon}) origin,
+    List<RadarEvent> events,
+    List<StreamBounty> bounties,
+  ) {
+    final points = <({double lat, double lon})>[
+      for (final e in events) (lat: e.latitude, lon: e.longitude),
+      for (final b in bounties)
+        if (_bountyPoint(b) != null)
+          (lat: _bountyPoint(b)!.latitude, lon: _bountyPoint(b)!.longitude),
+    ];
+    if (points.isEmpty) {
+      return (center: LatLng(origin.lat, origin.lon), zoom: 12.5);
+    }
+    var nearest = points.first;
+    var best = double.infinity;
+    for (final p in points) {
+      final d = feed_geo.distanceKm(
+        lat1: origin.lat,
+        lon1: origin.lon,
+        lat2: p.lat,
+        lon2: p.lon,
+      );
+      if (d < best) {
+        best = d;
+        nearest = p;
+      }
+    }
+    // Centre on the user's location when pitches are nearby; otherwise jump
+    // to the nearest bounty/pitch so the viewport is never empty.
+    if (best <= 120) {
+      return (
+        center: LatLng(origin.lat, origin.lon),
+        zoom: best < 30 ? 12.8 : 10.5,
+      );
+    }
+    return (
+      center: LatLng(nearest.lat, nearest.lon),
+      zoom: 10.5,
+    );
+  }
+
+  void _moveCamera(LatLng center, double zoom) {
+    final target = (center: center, zoom: zoom);
+    if (!_mapReady) {
+      _pendingCamera = target;
+      return;
+    }
+    _mapController.move(center, zoom);
+  }
+
+  void _onMapReady() {
+    _mapReady = true;
+    final pending = _pendingCamera;
+    if (pending != null) {
+      _pendingCamera = null;
+      _mapController.move(pending.center, pending.zoom);
+    }
+  }
+
+  void _recenter() {
+    final session = ref.read(sessionProvider);
+    final origin = _origin(session);
+    final events = _applyFilter(ref.read(filteredEventsProvider));
+    final bounties = (ref.read(streamBountiesProvider).value ??
+            const <StreamBounty>[])
+        .where((b) => b.isFunded)
+        .toList();
+    final target = _frameTarget(origin, events, bounties);
+    _moveCamera(target.center, target.zoom);
+    setState(() {
+      _searchCtrl.clear();
+      _filter = 0;
+    });
+  }
+
+  void _selectEvent(RadarEvent e) {
+    _lastBountySelection = null;
+    ref.read(selectedBountyProvider.notifier).select(null);
+    setState(() => _selectedEventId = e.id);
+  }
+
+  void _selectBounty(StreamBounty b) {
+    _lastBountySelection = b.id;
+    setState(() => _selectedEventId = null);
+    ref.read(selectedBountyProvider.notifier).select(b.id);
+  }
+
+  Future<void> _openBounty(StreamBounty b) async {
+    if (!b.isFull && b.status == 'funded') {
+      try {
+        await ref.read(streamBountiesProvider.notifier).acceptBounty(b.id);
+      } catch (_) {
+        // Claim failure is non-fatal: the flow still opens for the task.
+      }
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => BountyFulfillmentFlow(bounty: b),
+    ));
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: RadarTheme.panelHighest,
+      duration: const Duration(milliseconds: 1600),
+      content: Text(
+        message,
+        style: RadarType.bodySm.copyWith(color: RadarTheme.textPrimary),
+      ),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
-    final events = ref.watch(filteredEventsProvider);
-    final bounties =
+    final allEvents = ref.watch(filteredEventsProvider);
+    final allBounties =
         ref.watch(streamBountiesProvider).value ?? const <StreamBounty>[];
+    final profiles = ref.watch(profilesProvider).value ?? const <UserProfile>[];
+    final session = ref.watch(sessionProvider);
+    final selectedBountyId = ref.watch(selectedBountyProvider);
 
-    // Cross-tab deep link from the Discover invitation card.
     ref.listen(mapFocusProvider, (previous, next) {
       if (next == null || next.token == _seenFocus) return;
       _seenFocus = next.token;
-      _applyFocus(next, events);
+      _applyFocus(next, allEvents, allBounties);
+    });
+    ref.listen<String?>(selectedBountyProvider, (previous, next) {
+      if (next == null || next == _lastBountySelection) return;
+      _lastBountySelection = next;
+      StreamBounty? match;
+      for (final b in allBounties) {
+        if (b.id == next) {
+          match = b;
+          break;
+        }
+      }
+      if (match == null) return;
+      setState(() {
+        _selectedEventId = null;
+        _sheetExpanded = false;
+      });
+      final point = _bountyPoint(match);
+      if (point != null) _moveCamera(point, 13.5);
     });
 
-    final activeBounties =
-        bounties.where((b) => b.isFunded).toList();
-    final visible = _applyFilter(events);
-    final selected = _selected ??
-        (visible.isNotEmpty ? visible.first : (events.isNotEmpty ? events.first : null));
+    final activeBounties = allBounties.where((b) => b.isFunded).toList();
+    final visible = _applyFilter(allEvents);
 
-    final session = ref.watch(sessionProvider);
-    int? distance;
-    if (selected != null &&
-        session?.viewerLatitude != null &&
-        session?.viewerLongitude != null) {
-      distance = feed_geo
+    RadarEvent? selectedEvent;
+    if (_selectedEventId != null) {
+      for (final e in allEvents) {
+        if (e.id == _selectedEventId) {
+          selectedEvent = e;
+          break;
+        }
+      }
+    }
+    StreamBounty? selectedBounty;
+    if (selectedBountyId != null) {
+      for (final b in activeBounties) {
+        if (b.id == selectedBountyId) {
+          selectedBounty = b;
+          break;
+        }
+      }
+    }
+
+    final origin = _origin(session);
+    final regionLabel = _regionLabel(session, origin);
+    final coords = _coordLabel(origin.lat, origin.lon);
+    final initialTarget = _frameTarget(origin, visible, activeBounties);
+    if (!_autoFramed && (visible.isNotEmpty || activeBounties.isNotEmpty)) {
+      _autoFramed = true;
+      _pendingCamera = initialTarget;
+    }
+
+    final hasSelection = selectedEvent != null || selectedBounty != null;
+    final collapsedHeight = hasSelection ? 148.0 : 84.0;
+
+    int? distanceToEvent;
+    if (selectedEvent != null) {
+      distanceToEvent = feed_geo
           .distanceKm(
-            lat1: session!.viewerLatitude!,
-            lon1: session.viewerLongitude!,
-            lat2: selected.latitude,
-            lon2: selected.longitude,
+            lat1: origin.lat,
+            lon1: origin.lon,
+            lat2: selectedEvent.latitude,
+            lon2: selectedEvent.longitude,
           )
           .round();
     }
+    double? distanceToBounty;
+    if (selectedBounty != null) {
+      distanceToBounty = bountyDistanceKm(
+        lat: origin.lat,
+        lon: origin.lon,
+        bounty: selectedBounty,
+      );
+    }
 
-    final wide = windowSizeFor(MediaQuery.sizeOf(context).width) !=
-        WindowSize.compact;
-
-    final map = _TacticalRadarMap(
-      events: visible,
-      bounties: activeBounties,
-      selectedId: selected?.id,
-      onSelect: (e) => setState(() => _selected = e),
-    );
-
-    final sheet = _PitchIntelSheet(
-      event: selected,
-      distanceKm: distance,
-      profiles: ref.watch(profilesProvider).value ?? const [],
-      onBounty: () => showPostBountySheet(
-        context,
-        title: selected == null
-            ? 'Camera / drone bounty'
-            : 'Pitch-side camera · ${selected.title}',
-        amountPi: 30,
-        areaName: selected?.areaName,
-      ),
-      onRoute: () => _routeTo(selected),
-      onOpenMapTab: () => HomeShell.goTo(context, 2),
-    );
+    final dark = RadarTheme.current.isDark;
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: RadarTheme.ink,
       body: Column(
         children: [
           RadarTopBar(
@@ -118,48 +328,343 @@ class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
             ),
             onBalanceTap: () => HomeShell.goTo(context, 2),
           ),
-          _MapHeader(
-            controller: _searchCtrl,
-            onQuery: (_) => setState(() {}),
-            onRecenter: () => setState(() {
-              _searchCtrl.text = '';
-              _filter = 0;
-            }),
-            onSearch: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
-            ),
-            onAdd: () => EventComposerScreen.show(context),
-            filter: _filter,
-            onFilter: (i) => setState(() => _filter = i),
-            count: visible.length,
-          ),
           Expanded(
-            child: wide
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(flex: 3, child: map),
-                      Expanded(flex: 2, child: sheet),
-                    ],
-                  )
-                : Column(
-                    children: [
-                      Expanded(child: map),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: MediaQuery.sizeOf(context).height * 0.47,
-                        ),
-                        child: sheet,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                _mapHeight = constraints.maxHeight;
+                final expandedH = math.min(_mapHeight * 0.68, 520.0);
+                final sheetH = _sheetExpanded ? expandedH : collapsedHeight;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned.fill(
+                      child: _LiveRadarMap(
+                        events: visible,
+                        bounties: activeBounties,
+                        profiles: profiles,
+                        selectedEventId: _selectedEventId,
+                        selectedBountyId: selectedBountyId,
+                        initialCenter: initialTarget.center,
+                        initialZoom: initialTarget.zoom,
+                        mapController: _mapController,
+                        onMapReady: _onMapReady,
+                        onSelectEvent: _selectEvent,
+                        onSelectBounty: _selectBounty,
+                        showGeofences: _showGeofences,
                       ),
-                    ],
-                  ),
+                    ),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: _MapHeader(
+                        controller: _searchCtrl,
+                        onQuery: (_) => setState(() {}),
+                        onRecenter: _recenter,
+                        onSearch: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => const SearchScreen()),
+                        ),
+                        onAdd: () => EventComposerScreen.show(context),
+                        filter: _filter,
+                        onFilter: (i) => setState(() => _filter = i),
+                        count: visible.length,
+                        regionLabel: regionLabel,
+                        coordLabel: coords,
+                      ),
+                    ),
+                    Positioned(
+                      left: 12,
+                      bottom: sheetH + 6,
+                      child: IgnorePointer(
+                        child: Text(
+                          '© OpenStreetMap · CARTO',
+                          style: RadarType.capsTight.copyWith(
+                            fontSize: 7.5,
+                            color: RadarTheme.textPrimary.withValues(
+                                alpha: dark ? 0.55 : 0.65),
+                          ),
+                        ),
+                      ),
+                    ),
+                    AnimatedPositioned(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      right: 12,
+                      bottom: sheetH + 20,
+                      child: Column(
+                        children: [
+                          _MapTool(
+                            icon: Icons.layers_outlined,
+                            tooltip: 'Map tiles',
+                            onTap: () => _toast(
+                              '${RadarTheme.current.isDark ? 'Dark' : 'Light'} map tiles active',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          _MapTool(
+                            icon: _showGeofences
+                                ? Icons.radar
+                                : Icons.radar_outlined,
+                            tooltip: 'Geofence radius',
+                            onTap: () => setState(() {
+                              _showGeofences = !_showGeofences;
+                            }),
+                          ),
+                          const SizedBox(height: 8),
+                          _MapTool(
+                            icon: Icons.center_focus_strong,
+                            tooltip: 'Recenter',
+                            onTap: _recenter,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: _buildBottomSheet(
+                        selectedEvent: selectedEvent,
+                        selectedBounty: selectedBounty,
+                        distanceToEvent: distanceToEvent,
+                        distanceToBounty: distanceToBounty,
+                        profiles: profiles,
+                        sheetHeight: sheetH,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ],
       ),
     );
   }
 
-  void _applyFocus(MapFocusRequest request, List<RadarEvent> events) {
+  Widget _buildBottomSheet({
+    required RadarEvent? selectedEvent,
+    required StreamBounty? selectedBounty,
+    required int? distanceToEvent,
+    required double? distanceToBounty,
+    required List<UserProfile> profiles,
+    required double sheetHeight,
+  }) {
+    UserProfile? host;
+    if (selectedEvent != null) {
+      for (final p in profiles) {
+        if (p.id == selectedEvent.hostProfileId) {
+          host = p;
+          break;
+        }
+      }
+    }
+
+    return AnimatedContainer(
+      key: const ValueKey('map-bottom-sheet'),
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      height: sheetHeight,
+      decoration: BoxDecoration(
+        color: RadarTheme.panel.withValues(alpha: 0.97),
+        borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(RadarRadius.sheet)),
+        border: Border.all(color: RadarTheme.stroke),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0xB3000000),
+            blurRadius: 32,
+            offset: Offset(0, -8),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          GestureDetector(
+            key: const ValueKey('map-sheet-handle'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _sheetExpanded = !_sheetExpanded),
+            onVerticalDragStart: (_) => _dragDelta = 0,
+            onVerticalDragUpdate: (d) {
+              _dragDelta += d.primaryDelta ?? 0;
+              if (_dragDelta < -24 && !_sheetExpanded) {
+                _dragDelta = 0;
+                setState(() => _sheetExpanded = true);
+              } else if (_dragDelta > 24 && _sheetExpanded) {
+                _dragDelta = 0;
+                setState(() => _sheetExpanded = false);
+              }
+            },
+            onVerticalDragEnd: (d) {
+              final v = d.primaryVelocity ?? 0;
+              if (v < -120 && !_sheetExpanded) {
+                setState(() => _sheetExpanded = true);
+              } else if (v > 120 && _sheetExpanded) {
+                setState(() => _sheetExpanded = false);
+              }
+              _dragDelta = 0;
+            },
+            child: SizedBox(
+              height: 24,
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: RadarTheme.lineStrong,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              physics: _sheetExpanded
+                  ? const ClampingScrollPhysics()
+                  : const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              child: _buildSheetBody(
+                selectedEvent: selectedEvent,
+                selectedBounty: selectedBounty,
+                distanceToEvent: distanceToEvent,
+                distanceToBounty: distanceToBounty,
+                host: host,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSheetBody({
+    required RadarEvent? selectedEvent,
+    required StreamBounty? selectedBounty,
+    required int? distanceToEvent,
+    required double? distanceToBounty,
+    required UserProfile? host,
+  }) {
+    if (selectedBounty != null) {
+      final action = selectedBounty.isClaimed
+          ? 'Open active task'
+          : (selectedBounty.isFull ? 'Open task' : 'Record & Earn');
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _BountyPreview(
+            bounty: selectedBounty,
+            distanceKm: distanceToBounty,
+            actionLabel: action,
+            onOpen: () => _openBounty(selectedBounty),
+          ),
+          if (_sheetExpanded) ...[
+            const SizedBox(height: 12),
+            _BountyDetail(bounty: selectedBounty),
+            const SizedBox(height: 12),
+            RadarPrimaryButton(
+              label: action,
+              icon: Icons.videocam_rounded,
+              height: 46,
+              onPressed: () => _openBounty(selectedBounty),
+            ),
+          ],
+        ],
+      );
+    }
+    if (selectedEvent != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _EventPreview(
+            event: selectedEvent,
+            distanceKm: distanceToEvent,
+            expanded: _sheetExpanded,
+            onOpen: () => setState(() => _sheetExpanded = !_sheetExpanded),
+          ),
+          if (_sheetExpanded) ...[
+            const SizedBox(height: 12),
+            _PlayerTelemetry(event: selectedEvent, host: host),
+            const SizedBox(height: 10),
+            _AccessProtocol(event: selectedEvent),
+            const SizedBox(height: 10),
+            _ScoutPresence(
+              event: selectedEvent,
+              trusted: selectedEvent.precision == GeoPrecision.exact,
+            ),
+            const SizedBox(height: 12),
+            RadarPrimaryButton(
+              label: 'Start turn-by-turn GPS directions',
+              icon: Icons.turn_right,
+              height: 48,
+              onPressed: () => _routeTo(selectedEvent),
+            ),
+            const SizedBox(height: 6),
+            RadarGhostButton(
+              label: 'Drop 30 π Drone/Camera Bounty',
+              icon: Icons.sensors,
+              tone: RadarGhostTone.gold,
+              height: 44,
+              onPressed: () => showPostBountySheet(
+                context,
+                title: 'Pitch-side camera · ${selectedEvent.title}',
+                amountPi: 30,
+                areaName: selectedEvent.areaName,
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+    return SizedBox(
+      height: 46,
+      child: Row(
+        children: [
+          Icon(Icons.radar, size: 20, color: RadarTheme.textFaint),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  'NO PITCH SELECTED',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RadarType.heading(
+                    17,
+                    weight: FontWeight.w700,
+                    color: RadarTheme.textPrimary,
+                    tracking: 0.6,
+                    height: 1.0,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Tap a pin to preview its pitch, distance and π reward',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RadarType.bodySm.copyWith(
+                    fontSize: 11,
+                    color: RadarTheme.textDim,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _applyFocus(
+    MapFocusRequest request,
+    List<RadarEvent> events,
+    List<StreamBounty> bounties,
+  ) {
     RadarEvent? match;
     if (request.profileId != null) {
       for (final e in events) {
@@ -181,11 +686,18 @@ class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
       ));
       return;
     }
+    _lastBountySelection = null;
+    ref.read(selectedBountyProvider.notifier).select(null);
     setState(() {
-      _selected = match;
-      _filter = 0;
+      _selectedEventId = match!.id;
+      _frameFilterForFocus();
       _searchCtrl.text = '';
     });
+    _moveCamera(LatLng(match.latitude, match.longitude), 15);
+  }
+
+  void _frameFilterForFocus() {
+    _filter = 0;
   }
 
   RadarEvent? _nearest(double? lat, double? lon, List<RadarEvent> events) {
@@ -211,7 +723,7 @@ class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
   List<RadarEvent> _applyFilter(List<RadarEvent> events) {
     final q = _searchCtrl.text.trim().toLowerCase();
     var list = events;
-    if (q.isNotEmpty && q != 'hackney marshes & mabley green') {
+    if (q.isNotEmpty) {
       list = list
           .where((e) =>
               e.title.toLowerCase().contains(q) ||
@@ -271,10 +783,17 @@ class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
       ),
     ));
   }
+
+  static LatLng? _bountyPoint(StreamBounty b) {
+    final lat = b.venueLatitude ?? b.latitude;
+    final lon = b.venueLongitude ?? b.longitude;
+    if (lat == null || lon == null) return null;
+    return LatLng(lat, lon);
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Header: search + filter pill rail
+// Floating header: search, filter pills, GPS / region HUD
 // ---------------------------------------------------------------------------
 
 class _MapHeader extends StatelessWidget {
@@ -287,6 +806,8 @@ class _MapHeader extends StatelessWidget {
     required this.filter,
     required this.onFilter,
     required this.count,
+    required this.regionLabel,
+    required this.coordLabel,
   });
 
   final TextEditingController controller;
@@ -297,89 +818,108 @@ class _MapHeader extends StatelessWidget {
   final int filter;
   final ValueChanged<int> onFilter;
   final int count;
+  final String regionLabel;
+  final String coordLabel;
 
   @override
   Widget build(BuildContext context) {
+    final dark = RadarTheme.current.isDark;
+    final surface = dark
+        ? RadarTheme.panelHighest.withValues(alpha: 0.78)
+        : RadarTheme.panel.withValues(alpha: 0.88);
+    final pillFill = dark
+        ? RadarTheme.panelHighest.withValues(alpha: 0.72)
+        : RadarTheme.panel.withValues(alpha: 0.88);
+
     return Container(
+      padding: const EdgeInsets.only(top: 8, bottom: 6),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            RadarTheme.panelLowest.withValues(alpha: 0.95),
-            RadarTheme.panelLowest.withValues(alpha: 0),
+            RadarTheme.panelLowest.withValues(alpha: dark ? 0.82 : 0.72),
+            RadarTheme.panelLowest.withValues(alpha: 0.0),
           ],
         ),
       ),
-      padding: const EdgeInsets.only(top: 6, bottom: 2),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: RadarSpace.md),
             child: Row(
               children: [
                 Expanded(
-                  child: Container(
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: RadarTheme.panelHighest,
-                      borderRadius: BorderRadius.circular(999),
-                      boxShadow: [
-                        BoxShadow(
-                          color: RadarTheme.current.isDark
-                              ? const Color(0x99000000)
-                              : const Color(0x24000000),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 10),
-                        Icon(Icons.explore_outlined,
-                            size: 18, color: RadarTheme.radar),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: TextField(
-                            controller: controller,
-                            onChanged: onQuery,
-                            textInputAction: TextInputAction.search,
-                            style: RadarType.bodySm.copyWith(
-                              fontSize: 11.0,
-                              color: RadarTheme.textPrimary,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                      child: Container(
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: surface,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: RadarTheme.lineStrong),
+                          boxShadow: [
+                            BoxShadow(
+                              color: dark
+                                  ? const Color(0x99000000)
+                                  : const Color(0x24000000),
+                              blurRadius: 16,
+                              offset: const Offset(0, 4),
                             ),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              filled: false,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              contentPadding: EdgeInsets.zero,
-                              hintText:
-                                  'Search pitch, player name, or borough...',
-                              hintStyle: RadarType.bodySm.copyWith(
-                                fontSize: 11.0,
-                                color:
-                                    RadarTheme.textDim.withValues(alpha: 0.6),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 12),
+                            Icon(Icons.explore_outlined,
+                                size: 18, color: RadarTheme.radar),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: TextField(
+                                controller: controller,
+                                onChanged: onQuery,
+                                textInputAction: TextInputAction.search,
+                                style: RadarType.bodySm.copyWith(
+                                  fontSize: 11.5,
+                                  color: RadarTheme.textPrimary,
+                                ),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  contentPadding: EdgeInsets.zero,
+                                  hintText:
+                                      'Search pitch, player, or area...',
+                                  hintStyle: RadarType.bodySm.copyWith(
+                                    fontSize: 11.5,
+                                    color: RadarTheme.textDim
+                                        .withValues(alpha: 0.8),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                            IconButton(
+                              tooltip: 'Recenter GPS',
+                              onPressed: onRecenter,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(
+                                  width: 32, height: 32),
+                              icon: Icon(Icons.my_location,
+                                  size: 17, color: RadarTheme.info),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                         ),
-                        IconButton(
-                          tooltip: 'Recenter GPS',
-                          onPressed: onRecenter,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                              width: 30, height: 30),
-                          icon: Icon(Icons.my_location,
-                              size: 17, color: RadarTheme.info),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 6),
                 _SquareAction(
                   icon: Icons.add_location_alt_outlined,
                   tooltip: 'Publish a live pitch',
@@ -394,54 +934,99 @@ class _MapHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          RadarPillRail(children: [
+          SizedBox(
+            height: 36,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                spacing: 6,
+                children: [
             RadarPill(
-              label: 'Starting Soon (< 2h)',
-              icon: Icons.timer_outlined,
+              key: const ValueKey('map-filter-0'),
+              label: 'Starting Soon',
               selected: filter == 0,
+              fill: filter == 0 ? null : pillFill,
+              border: RadarTheme.lineStrong,
               onTap: () => onFilter(0),
-              trailing: count == 0
-                  ? null
-                  : Text(
-                      '$count',
-                      style: RadarType.capsTight.copyWith(
-                        fontSize: 9,
-                        color: filter == 0
-                            ? RadarTheme.onAccent
-                            : RadarTheme.textDim,
-                      ),
-                    ),
             ),
             RadarPill(
+              key: const ValueKey('map-filter-1'),
               label: 'Live Now',
               dot: true,
               color: RadarTheme.cyanDeep,
               selected: filter == 1,
+              fill: filter == 1 ? null : pillFill,
+              border: RadarTheme.lineStrong,
               onTap: () => onFilter(1),
             ),
             RadarPill(
+              key: const ValueKey('map-filter-2'),
               label: 'U-17',
               selected: filter == 2,
+              fill: filter == 2 ? null : pillFill,
+              border: RadarTheme.lineStrong,
               onTap: () => onFilter(2),
             ),
             RadarPill(
+              key: const ValueKey('map-filter-3'),
               label: 'U-19',
               selected: filter == 3,
+              fill: filter == 3 ? null : pillFill,
+              border: RadarTheme.lineStrong,
               onTap: () => onFilter(3),
             ),
             RadarPill(
               label: 'Strikers',
               icon: Icons.sports_soccer,
               selected: filter == 4,
+              fill: filter == 4 ? null : pillFill,
+              border: RadarTheme.lineStrong,
               onTap: () => onFilter(4),
             ),
             RadarPill(
               label: 'Verified Scouts Only',
               icon: Icons.verified_outlined,
               selected: filter == 5,
+              fill: filter == 5 ? null : pillFill,
+              border: RadarTheme.lineStrong,
               onTap: () => onFilter(5),
             ),
-          ]),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: RadarSpace.md),
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: RadarTheme.panelLowest.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: RadarTheme.info.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.satellite_alt_outlined,
+                      size: 11, color: RadarTheme.info),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: RadarCaps(
+                      '${regionLabel.toUpperCase()} // $coordLabel',
+                      size: 8,
+                      color: RadarTheme.info.withValues(alpha: 0.9),
+                      tracking: 0.7,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -463,13 +1048,19 @@ class _SquareAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 22,
-        child: SizedBox(
-          width: 30,
-          height: 44,
-          child: Icon(icon, size: 19, color: RadarTheme.textDim),
+      child: Material(
+        color: RadarTheme.current.isDark
+            ? RadarTheme.panelHighest.withValues(alpha: 0.78)
+            : RadarTheme.panel.withValues(alpha: 0.88),
+        shape: const CircleBorder(),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: Icon(icon, size: 18, color: RadarTheme.textPrimary),
+          ),
         ),
       ),
     );
@@ -477,520 +1068,407 @@ class _SquareAction extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Tactical radar canvas
+// Full-viewport live map: real tiles, geofence circles, pitch + bounty pins
 // ---------------------------------------------------------------------------
 
-class _TacticalRadarMap extends StatefulWidget {
-  const _TacticalRadarMap({
+class _LiveRadarMap extends StatefulWidget {
+  const _LiveRadarMap({
     required this.events,
     required this.bounties,
-    required this.selectedId,
-    required this.onSelect,
+    required this.profiles,
+    required this.selectedEventId,
+    required this.selectedBountyId,
+    required this.initialCenter,
+    required this.initialZoom,
+    required this.mapController,
+    required this.onMapReady,
+    required this.onSelectEvent,
+    required this.onSelectBounty,
+    required this.showGeofences,
   });
 
   final List<RadarEvent> events;
   final List<StreamBounty> bounties;
-  final String? selectedId;
-  final ValueChanged<RadarEvent> onSelect;
+  final List<UserProfile> profiles;
+  final String? selectedEventId;
+  final String? selectedBountyId;
+  final LatLng initialCenter;
+  final double initialZoom;
+  final MapController mapController;
+  final VoidCallback onMapReady;
+  final ValueChanged<RadarEvent> onSelectEvent;
+  final ValueChanged<StreamBounty> onSelectBounty;
+  final bool showGeofences;
 
   @override
-  State<_TacticalRadarMap> createState() => _TacticalRadarMapState();
+  State<_LiveRadarMap> createState() => _LiveRadarMapState();
 }
 
-class _TacticalRadarMapState extends State<_TacticalRadarMap>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _sweep = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 6),
-  )..repeat();
-  final TransformationController _view = TransformationController();
+class _LiveRadarMapState extends State<_LiveRadarMap> {
+  bool _tileLoadFailed = false;
 
-  @override
-  void dispose() {
-    _sweep.dispose();
-    _view.dispose();
-    super.dispose();
+  LatLng? _eventPoint(RadarEvent e) {
+    if (e.latitude == 0 && e.longitude == 0) return null;
+    final p = generalizeForMinor(e.latitude, e.longitude,
+        isMinor: e.isMinorProtected);
+    return LatLng(p.lat, p.lon);
+  }
+
+  LatLng? _bountyPoint(StreamBounty b) {
+    final lat = b.venueLatitude ?? b.latitude;
+    final lon = b.venueLongitude ?? b.longitude;
+    if (lat == null || lon == null) return null;
+    return LatLng(lat, lon);
+  }
+
+  (String, Color) _bountyStatus(StreamBounty b) {
+    if (b.isFull) return ('Full for now', RadarTheme.textDim);
+    if (b.isClaimed) return ('Claimed', RadarTheme.cyanDeep);
+    return ('Most needed', RadarTheme.goldText);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: ColoredBox(
-            color: RadarTheme.panelLowest,
-            child: CustomPaint(
-              painter: TacticalGridPainter(spacing: 24, dot: true),
-            ),
-          ),
-        ),
-        // HUD coordinate watermark.
-        Positioned(
-          top: 8,
-          left: 14,
-          child: IgnorePointer(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.satellite_alt_outlined,
-                        size: 12, color: RadarTheme.info),
-                    const SizedBox(width: 4),
-                    RadarCaps(
-                      'EAST LONDON SECTOR 04 // 51.5542° N, 0.0271° W',
-                      size: 8.5,
-                      color: RadarTheme.info.withValues(alpha: 0.7),
-                      tracking: 0.9,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                RadarCaps(
-                  'PITCH RECON FREQ: 914.8 MHz • LATENCY: 12ms',
-                  size: 8,
-                  color: RadarTheme.textFaint.withValues(alpha: 0.7),
-                  weight: FontWeight.w500,
-                  tracking: 0.4,
-                ),
-              ],
-            ),
-          ),
-        ),
-        Positioned.fill(
-          child: LayoutBuilder(builder: (context, constraints) {
-            final size = Size(constraints.maxWidth, constraints.maxHeight);
-            final projection =
-                _Projection.fit(widget.events, widget.bounties, size);
-            final selectedPoint = (widget.selectedId != null
-                    ? projection.pointFor(widget.selectedId!)
-                    : null) ??
-                Offset(size.width * 0.46, size.height * 0.42);
+    final dark = RadarTheme.current.isDark;
+    final tileUrl = dark
+        ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
+        : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png';
 
-            return ClipRect(
-              child: InteractiveViewer(
-                transformationController: _view,
-                minScale: 0.85,
-                maxScale: 2.6,
-                boundaryMargin: const EdgeInsets.all(80),
-                child: SizedBox(
-                  width: size.width,
-                  height: size.height,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: AnimatedBuilder(
-                            animation: _sweep,
-                            builder: (context, _) => CustomPaint(
-                              painter: _RadarPainter(
-                                center: selectedPoint,
-                                progress: _sweep.value,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: selectedPoint.dx - 7,
-                        top: selectedPoint.dy - 7,
-                        child: IgnorePointer(
-                          child: Container(
-                            width: 14,
-                            height: 14,
-                            decoration: BoxDecoration(
-                              color: RadarTheme.info,
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color:
-                                      RadarTheme.info.withValues(alpha: 0.8),
-                                  blurRadius: 12,
-                                ),
-                              ],
-                            ),
-                            alignment: Alignment.center,
-                            child: Container(
-                              width: 5,
-                              height: 5,
-                              decoration: BoxDecoration(
-                                color: RadarTheme.panelLowest,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      for (final event in widget.events)
-                        if (projection.pointFor(event.id) != null)
-                          _eventPin(
-                              event, projection.pointFor(event.id)!, size.width),
-                      for (final bounty in widget.bounties)
-                        if (projection.pointFor('b-${bounty.id}') != null)
-                          _bountyPin(bounty,
-                              projection.pointFor('b-${bounty.id}')!, size.width),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }),
-        ),
-        Positioned(
-          right: 12,
-          bottom: 12,
-          child: Column(
-            children: [
-              _MapTool(
-                icon: Icons.layers_outlined,
-                tooltip: 'Layer switch',
-                onTap: () => _toast('Tactical layer active'),
-              ),
-              const SizedBox(height: 8),
-              _MapTool(
-                icon: Icons.radar,
-                tooltip: 'Radar radius',
-                onTap: () => _toast('Radar sweep active'),
-              ),
-              const SizedBox(height: 8),
-              _MapTool(
-                icon: Icons.center_focus_strong,
-                tooltip: 'Recenter',
-                onTap: () => _view.value = Matrix4.identity(),
-              ),
-            ],
-          ),
-        ),
+    final circles = <CircleMarker>[
+      if (widget.showGeofences) ...[
+        for (final e in widget.events)
+          if (_eventPoint(e) != null)
+            CircleMarker(
+              point: _eventPoint(e)!,
+              radius: 220,
+              useRadiusInMeter: true,
+              color: (e.isLive ? RadarTheme.radar : RadarTheme.cyanDeep)
+                  .withValues(alpha: 0.10),
+              borderColor:
+                  (e.isLive ? RadarTheme.radar : RadarTheme.cyanDeep)
+                      .withValues(alpha: 0.45),
+              borderStrokeWidth: 1,
+            ),
+        for (final b in widget.bounties)
+          if (_bountyPoint(b) != null)
+            CircleMarker(
+              point: _bountyPoint(b)!,
+              radius: 150,
+              useRadiusInMeter: true,
+              color: _bountyStatus(b).$2.withValues(alpha: 0.10),
+              borderColor: _bountyStatus(b).$2.withValues(alpha: 0.5),
+              borderStrokeWidth: 1.2,
+            ),
       ],
-    );
-  }
+    ];
 
-  Widget _eventPin(RadarEvent event, Offset point, double width) {
-    final dx = point.dx.clamp(111.0, math.max(111.0, width - 111.0)).toDouble();
-    return Positioned(
-      left: dx,
-      top: point.dy,
-      child: FractionalTranslation(
-        translation: const Offset(-0.5, -1.0),
-        child: GestureDetector(
-          onTap: () => widget.onSelect(event),
-          child: _PitchPin(
-            event: event,
-            selected: event.id == widget.selectedId,
-            live: event.isLive,
-            showCard: width >= 480 || event.id == widget.selectedId,
+    final markers = <Marker>[
+      for (final e in widget.events)
+        if (_eventPoint(e) != null)
+          Marker(
+            key: ValueKey('map-event-marker-${e.id}'),
+            point: _eventPoint(e)!,
+            width: 56,
+            height: 52,
+            alignment: Alignment.topCenter,
+            child: _EventMapPin(
+              key: ValueKey('map-event-pin-${e.id}'),
+              event: e,
+              selected: e.id == widget.selectedEventId,
+              onTap: () => widget.onSelectEvent(e),
+            ),
+          ),
+      for (final b in widget.bounties)
+        if (_bountyPoint(b) != null)
+          Marker(
+            key: ValueKey('map-bounty-marker-${b.id}'),
+            point: _bountyPoint(b)!,
+            width: 88,
+            height: 78,
+            alignment: Alignment.topCenter,
+            child: _BountyMapPin(
+              key: ValueKey('map-bounty-pin-${b.id}'),
+              bounty: b,
+              selected: b.id == widget.selectedBountyId,
+              statusLabel: _bountyStatus(b).$1,
+              color: _bountyStatus(b).$2,
+              onTap: () => widget.onSelectBounty(b),
+            ),
+          ),
+    ];
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(
+          color: dark ? RadarTheme.panelLowest : RadarTheme.panelLowest,
+          child: CustomPaint(
+            painter: TacticalGridPainter(
+              spacing: 26,
+              dot: true,
+              color: dark ? Colors.white : RadarTheme.textDim,
+            ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _bountyPin(StreamBounty bounty, Offset point, double width) {
-    final dx = point.dx.clamp(88.0, math.max(88.0, width - 88.0)).toDouble();
-    final showCard = width >= 480;
-    return Positioned(
-      left: dx,
-      top: point.dy,
-      child: FractionalTranslation(
-        translation: const Offset(-0.5, -1.0),
-        child: GestureDetector(
-          onTap: () =>
-              _toast('${fmtPi(bounty.amountPi)} π bounty · ${bounty.areaName}'),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (showCard)
-                Container(
-                constraints: const BoxConstraints(maxWidth: 160),
+        FlutterMap(
+          mapController: widget.mapController,
+          options: MapOptions(
+            initialCenter: widget.initialCenter,
+            initialZoom: widget.initialZoom,
+            minZoom: 3,
+            maxZoom: 18,
+            backgroundColor: Colors.transparent,
+            onMapReady: widget.onMapReady,
+          ),
+          children: [
+            TileLayer(
+              key: ValueKey('radar-tiles-${dark ? 'dark' : 'light'}'),
+              urlTemplate: tileUrl,
+              subdomains: const ['a', 'b', 'c', 'd'],
+              userAgentPackageName: 'dev.radar.app',
+              tileProvider: NetworkTileProvider(
+                silenceExceptions: true,
+                cachingProvider: const DisabledMapCachingProvider(),
+              ),
+              errorTileCallback: (_, _, _) {
+                if (!_tileLoadFailed && mounted) {
+                  setState(() => _tileLoadFailed = true);
+                }
+              },
+            ),
+            if (circles.isNotEmpty) CircleLayer(circles: circles),
+            MarkerLayer(markers: markers),
+          ],
+        ),
+        if (_tileLoadFailed)
+          Positioned(
+            left: 12,
+            bottom: 160,
+            child: IgnorePointer(
+              child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: RadarTheme.panel.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(RadarRadius.card),
-                  boxShadow: [
-                    BoxShadow(
-                      color: RadarTheme.current.isDark
-                          ? const Color(0x99000000)
-                          : const Color(0x24000000),
-                      blurRadius: 14,
-                    ),
-                  ],
+                  color: RadarTheme.panelHighest.withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: RadarTheme.stroke),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      bounty.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: RadarType.bodySm.copyWith(
-                        fontSize: 10.5,
-                        color: RadarTheme.textPrimary,
-                        fontWeight: FontWeight.w600,
+                    Icon(Icons.cloud_off_outlined,
+                        size: 11, color: RadarTheme.goldText),
+                    const SizedBox(width: 4),
+                    RadarCaps(
+                      'Offline tiles · pin view',
+                      size: 8,
+                      color: RadarTheme.textDim,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _BountyMapPin extends StatelessWidget {
+  const _BountyMapPin({
+    super.key,
+    required this.bounty,
+    required this.selected,
+    required this.statusLabel,
+    required this.color,
+    required this.onTap,
+  });
+
+  final StreamBounty bounty;
+  final bool selected;
+  final String statusLabel;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = bounty.isFull
+        ? Icons.block
+        : (bounty.isClaimed
+            ? Icons.person_pin_circle_outlined
+            : Icons.videocam_rounded);
+    return Tooltip(
+      message: '${bounty.title} · $statusLabel · ${fmtPi(bounty.amountPi)} π',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: RadarTheme.panelHighest.withValues(alpha: 0.95),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: selected
+                      ? color
+                      : color.withValues(alpha: 0.65),
+                  width: selected ? 1.6 : 1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: color.withValues(alpha: selected ? 0.5 : 0.25),
+                    blurRadius: selected ? 14 : 8,
+                    spreadRadius: -2,
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 13,
+                    height: 13,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: RadarTheme.goldCoin,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      'π',
+                      style: RadarType.capsTight.copyWith(
+                        fontSize: 8,
+                        color: const Color(0xFF442B00),
+                        height: 1,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 13,
-                          height: 13,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: RadarTheme.goldCoin,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Text('π',
-                              style: RadarType.capsTight.copyWith(
-                                fontSize: 8,
-                                color: const Color(0xFF442B00),
-                                height: 1,
-                              )),
-                        ),
-                        const SizedBox(width: 3),
-                        Flexible(
-                          child: Text(
-                            '${fmtPi(bounty.amountPi)} π Bounty Open',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: RadarType.capsTight.copyWith(
-                              fontSize: 8,
-                              color: RadarTheme.goldText,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (showCard) const SizedBox(height: 2),
-              Container(
-                width: 20,
-                height: 20,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: RadarTheme.goldCoin,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: RadarTheme.gold.withValues(alpha: 0.55),
-                      blurRadius: 14,
-                    ),
-                  ],
-                ),
-                child: Text('π',
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${fmtPi(bounty.amountPi)} π',
                     style: RadarType.capsTight.copyWith(
-                      fontSize: 9,
-                      color: const Color(0xFF442B00),
-                      height: 1,
-                    )),
+                      fontSize: 8.5,
+                      color: RadarTheme.goldText,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 2),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: selected ? 34 : 28,
+              height: selected ? 34 : 28,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: RadarTheme.panelLowest.withValues(alpha: 0.85),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: color.withValues(alpha: selected ? 0.75 : 0.45),
+                    blurRadius: selected ? 16 : 10,
+                  ),
+                ],
+              ),
+              child: Icon(
+                icon,
+                size: selected ? 17 : 14,
+                color: RadarTheme.current.isDark
+                    ? const Color(0xFF0A0E17)
+                    : Colors.white,
+              ),
+            ),
+            Container(
+              width: 2,
+              height: 6,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius:
+                    const BorderRadius.vertical(bottom: Radius.circular(999)),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
-
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      behavior: SnackBarBehavior.floating,
-      backgroundColor: RadarTheme.panelHighest,
-      duration: const Duration(milliseconds: 1600),
-      content: Text(
-        message,
-        style: RadarType.bodySm.copyWith(color: RadarTheme.textPrimary),
-      ),
-    ));
-  }
 }
 
-class _PitchPin extends StatelessWidget {
-  const _PitchPin({
+class _EventMapPin extends StatelessWidget {
+  const _EventMapPin({
+    super.key,
     required this.event,
     required this.selected,
-    required this.live,
-    this.showCard = true,
+    required this.onTap,
   });
 
   final RadarEvent event;
   final bool selected;
-  final bool live;
-  final bool showCard;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final live = event.isLive;
     final accent = live ? RadarTheme.radar : RadarTheme.cyanDeep;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (showCard)
-          Container(
-          constraints: const BoxConstraints(maxWidth: 206),
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-          decoration: BoxDecoration(
-            color: RadarTheme.panelHighest.withValues(alpha: 0.96),
-            borderRadius: BorderRadius.circular(RadarRadius.sheet),
-            boxShadow: [
-              BoxShadow(
-                color: RadarTheme.current.isDark
-                    ? const Color(0xB3000000)
-                    : const Color(0x26000000),
-                blurRadius: 20,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      event.venueName ?? event.areaName ?? event.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: RadarType.heading(
-                        16,
-                        weight: FontWeight.w600,
-                        color: RadarTheme.textPrimary,
-                        height: 1.0,
-                      ),
-                    ),
-                  ),
-                  if (selected) ...[
-                    const SizedBox(width: 5),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 5, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: RadarTheme.panelLowest.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          LiveDot(size: 5, animate: false),
-                          const SizedBox(width: 3),
-                          Text(
-                            live ? 'ACTIVE' : 'PINNED',
-                            style: RadarType.capsTight.copyWith(
-                              fontSize: 7.5,
-                              color: RadarTheme.radar,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                event.hostName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: RadarType.bodySm.copyWith(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  color: RadarTheme.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 1),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    live ? 'LIVE NOW' : 'KO in ${_relative(event.startsAt)}',
-                    style: RadarType.capsTight.copyWith(
-                      fontSize: 8,
-                      color: live ? RadarTheme.radar : RadarTheme.greenDeep,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Text('•',
-                      style: RadarType.capsTight.copyWith(
-                          fontSize: 8, color: RadarTheme.textFaint)),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      '${event.attendingCount} scouts',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: RadarType.capsTight.copyWith(
-                        fontSize: 8,
-                        color: RadarTheme.info,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 3),
-        Stack(
-          alignment: Alignment.center,
+    return Tooltip(
+      message: '${event.venueName ?? event.areaName ?? event.title}'
+          '${live ? ' · LIVE' : ''}',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            Container(
-              width: 34,
-              height: 34,
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: selected ? 32 : 26,
+              height: selected ? 32 : 26,
               decoration: BoxDecoration(
+                color: accent,
                 shape: BoxShape.circle,
-                color: accent.withValues(alpha: 0.18),
-              ),
-            ),
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: live ? RadarTheme.radar : RadarTheme.cyanDeep,
-                shape: BoxShape.circle,
+                border: Border.all(
+                  color: RadarTheme.panelLowest.withValues(alpha: 0.9),
+                  width: 1.5,
+                ),
                 boxShadow: [
                   BoxShadow(
-                    color: accent.withValues(alpha: 0.7),
-                    blurRadius: 18,
+                    color: accent.withValues(alpha: selected ? 0.75 : 0.45),
+                    blurRadius: selected ? 16 : 10,
                   ),
                 ],
               ),
               child: Icon(
                 live ? Icons.sports_soccer : Icons.videocam_outlined,
-                size: 15,
+                size: selected ? 16 : 13,
                 color: live
                     ? RadarTheme.onAccent
                     : (RadarTheme.current.isDark
                         ? const Color(0xFF001F24)
-                        : const Color(0xFFFFFFFF)),
+                        : Colors.white),
+              ),
+            ),
+            Container(
+              width: 2,
+              height: 6,
+              decoration: BoxDecoration(
+                color: accent,
+                borderRadius:
+                    const BorderRadius.vertical(bottom: Radius.circular(999)),
               ),
             ),
           ],
         ),
-        Container(
-          width: 5,
-          height: 7,
-          decoration: BoxDecoration(
-            color: accent,
-            borderRadius:
-                const BorderRadius.vertical(bottom: Radius.circular(999)),
-          ),
-        ),
-      ],
+      ),
     );
-  }
-
-  static String _relative(DateTime when) {
-    final d = when.difference(DateTime.now());
-    if (d.isNegative) return 'now';
-    if (d.inDays > 0) return '${d.inDays}d ${d.inHours.remainder(24)}h';
-    if (d.inHours > 0) return '${d.inHours}h ${d.inMinutes.remainder(60)}m';
-    return '${d.inMinutes}m';
   }
 }
 
@@ -1010,7 +1488,7 @@ class _MapTool extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: RadarTheme.panelHighest.withValues(alpha: 0.92),
+        color: RadarTheme.panelHighest.withValues(alpha: 0.88),
         shape: const CircleBorder(),
         child: InkWell(
           onTap: onTap,
@@ -1026,241 +1504,249 @@ class _MapTool extends StatelessWidget {
   }
 }
 
-/// Fits every pitch into the canvas with an inset so callouts never clip.
-class _Projection {
-  _Projection._(this.size, this.minLat, this.maxLat, this.minLon, this.maxLon,
-      this.points);
-
-  final Size size;
-  final double minLat;
-  final double maxLat;
-  final double minLon;
-  final double maxLon;
-  final Map<String, ({double lat, double lon})> points;
-
-  factory _Projection.fit(
-    List<RadarEvent> events,
-    List<StreamBounty> bounties,
-    Size size,
-  ) {
-    final points = <String, ({double lat, double lon})>{
-      for (final e in events) e.id: (lat: e.latitude, lon: e.longitude),
-      for (final b in bounties)
-        if (b.latitude != null && b.longitude != null)
-          'b-${b.id}': (lat: b.latitude!, lon: b.longitude!),
-    };
-    if (points.isEmpty) {
-      return _Projection._(size, -1, 1, -1, 1, points);
-    }
-    var minLat = double.infinity, maxLat = -double.infinity;
-    var minLon = double.infinity, maxLon = -double.infinity;
-    for (final p in points.values) {
-      minLat = math.min(minLat, p.lat);
-      maxLat = math.max(maxLat, p.lat);
-      minLon = math.min(minLon, p.lon);
-      maxLon = math.max(maxLon, p.lon);
-    }
-    if ((maxLat - minLat).abs() < 0.02) {
-      minLat -= 0.05;
-      maxLat += 0.05;
-    }
-    if ((maxLon - minLon).abs() < 0.02) {
-      minLon -= 0.05;
-      maxLon += 0.05;
-    }
-    return _Projection._(size, minLat, maxLat, minLon, maxLon, points);
-  }
-
-  Offset? pointFor(String id) {
-    final p = points[id];
-    if (p == null) return null;
-    final usableW = math.max(size.width - 130, 50.0);
-    final usableH = math.max(size.height - 230, 30.0);
-    final x = ((p.lon - minLon) / (maxLon - minLon)).clamp(0.0, 1.0);
-    final y = 1 - ((p.lat - minLat) / (maxLat - minLat)).clamp(0.0, 1.0);
-    return Offset(65 + x * usableW, 118 + y * usableH);
-  }
-}
-
-class _RadarPainter extends CustomPainter {
-  _RadarPainter({required this.center, required this.progress});
-
-  final Offset center;
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Range rings.
-    for (final (i, r) in const [60.0, 120.0, 180.0, 240.0].indexed) {
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = RadarTheme.info.withValues(alpha: 0.10 * (1 - i * 0.14));
-      canvas.drawCircle(center, r, paint);
-    }
-
-    // Sweeping cyan sector.
-    final sweep = Paint()
-      ..shader = SweepGradient(
-        colors: [
-          RadarTheme.info.withValues(alpha: 0),
-          RadarTheme.info.withValues(alpha: 0.05),
-          RadarTheme.radar.withValues(alpha: 0.16),
-          RadarTheme.info.withValues(alpha: 0),
-        ],
-        stops: const [0.0, 0.55, 0.86, 1.0],
-        transform: GradientRotation(progress * 2 * math.pi),
-      ).createShader(Rect.fromCircle(center: center, radius: 170));
-    canvas.drawCircle(center, 170, sweep);
-
-    // Crosshair ticks.
-    final tick = Paint()
-      ..color = RadarTheme.info.withValues(alpha: 0.22)
-      ..strokeWidth = 1;
-    for (var a = 0; a < 12; a++) {
-      final angle = a * math.pi / 6;
-      final inner = center + Offset(math.cos(angle), math.sin(angle)) * 240;
-      final outer = center + Offset(math.cos(angle), math.sin(angle)) * 247;
-      canvas.drawLine(inner, outer, tick);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _RadarPainter old) =>
-      old.center != center || old.progress != progress;
-}
-
 // ---------------------------------------------------------------------------
-// Pitch intel drawer
+// Collapsed preview cards
 // ---------------------------------------------------------------------------
 
-class _PitchIntelSheet extends StatelessWidget {
-  const _PitchIntelSheet({
-    required this.event,
+class _BountyPreview extends StatelessWidget {
+  const _BountyPreview({
+    required this.bounty,
     required this.distanceKm,
-    required this.profiles,
-    required this.onBounty,
-    required this.onRoute,
-    required this.onOpenMapTab,
+    required this.actionLabel,
+    required this.onOpen,
   });
 
-  final RadarEvent? event;
-  final int? distanceKm;
-  final List<UserProfile> profiles;
-  final VoidCallback onBounty;
-  final VoidCallback onRoute;
-  final VoidCallback onOpenMapTab;
+  final StreamBounty bounty;
+  final double? distanceKm;
+  final String actionLabel;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
-    final e = event;
-    UserProfile? host;
-    if (e != null) {
-      for (final p in profiles) {
-        if (p.id == e.hostProfileId) {
-          host = p;
-          break;
-        }
-      }
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: RadarTheme.panel.withValues(alpha: 0.98),
-        borderRadius:
-            const BorderRadius.vertical(top: Radius.circular(RadarRadius.sheet)),
-        border: Border.all(color: RadarTheme.stroke),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0xB3000000),
-            blurRadius: 32,
-            offset: Offset(0, -8),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: RadarTheme.lineStrong,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-            _header(e),
-            const SizedBox(height: 12),
-            if (e == null)
-              _EmptyIntel(onOpen: onOpenMapTab)
-            else ...[
-              _PlayerTelemetry(event: e, host: host),
-              const SizedBox(height: 10),
-              _AccessProtocol(event: e),
-              const SizedBox(height: 10),
-              _ScoutPresence(
-                event: e,
-                trusted: e.precision == GeoPrecision.exact,
-              ),
-              const SizedBox(height: 12),
-              RadarPrimaryButton(
-                label: 'Start turn-by-turn GPS directions',
-                icon: Icons.turn_right,
-                height: 48,
-                onPressed: onRoute,
-              ),
-              const SizedBox(height: 6),
-              RadarGhostButton(
-                label: 'Drop 30 π Drone/Camera Bounty',
-                icon: Icons.sensors,
-                tone: RadarGhostTone.gold,
-                height: 44,
-                onPressed: onBounty,
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _header(RadarEvent? e) {
+    final status = bounty.isFull
+        ? 'Full for now'
+        : (bounty.isClaimed ? 'Claimed' : 'Most needed');
+    final statusColor = bounty.isFull
+        ? RadarTheme.textDim
+        : (bounty.isClaimed ? RadarTheme.cyanDeep : RadarTheme.goldText);
+    final distance = distanceKm == null
+        ? (bounty.areaName)
+        : '${distanceKm!.toStringAsFixed(1)} km away';
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                bounty.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: RadarType.heading(
+                  17,
+                  weight: FontWeight.w700,
+                  color: RadarTheme.textPrimary,
+                  tracking: 0.3,
+                  height: 1.1,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Icon(Icons.navigation_outlined,
+                      size: 12, color: RadarTheme.info),
+                  const SizedBox(width: 3),
+                  Flexible(
+                    child: Text(
+                      distance,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: RadarType.bodySm.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: RadarTheme.info,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      status,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: RadarType.capsTight.copyWith(
+                        fontSize: 8.5,
+                        color: statusColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 16,
+                    height: 16,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: RadarTheme.goldCoin,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      'π',
+                      style: RadarType.capsTight.copyWith(
+                        fontSize: 9,
+                        color: const Color(0xFF442B00),
+                        height: 1,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${fmtPi(bounty.amountPi)} π reward',
+                    style: RadarType.capsTight.copyWith(
+                      fontSize: 10,
+                      color: RadarTheme.goldText,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        _SheetCta(label: actionLabel, onPressed: onOpen),
+      ],
+    );
+  }
+}
+
+class _BountyDetail extends StatelessWidget {
+  const _BountyDetail({required this.bounty});
+
+  final StreamBounty bounty;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = bounty.isFull
+        ? 'Full for now'
+        : (bounty.isClaimed ? 'Claimed' : 'Most needed');
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: RadarTheme.panelHigh,
+        borderRadius: BorderRadius.circular(RadarRadius.sheet),
+        border: Border.all(color: RadarTheme.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'BOUNTY BRIEF',
+                  style: RadarType.heading(
+                    13,
+                    weight: FontWeight.w700,
+                    color: RadarTheme.textPrimary,
+                    tracking: 0.8,
+                  ),
+                ),
+              ),
+              RadarCaps(status, size: 8, color: RadarTheme.goldText),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            bounty.brief.trim().isEmpty
+                ? 'No extra brief details. Open the task to begin filming.'
+                : bounty.brief,
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: RadarType.bodySm.copyWith(
+              fontSize: 11.5,
+              height: 1.35,
+              color: RadarTheme.textDim,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              MetricChip(
+                  code: 'AREA',
+                  value: bounty.areaName,
+                  accent: RadarTheme.info),
+              MetricChip(
+                  code: 'POSTED BY',
+                  value: bounty.posterName,
+                  accent: RadarTheme.radar),
+              MetricChip(
+                  code: 'LENGTH',
+                  value: '${bounty.durationMinutes} min',
+                  accent: RadarTheme.goldText),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EventPreview extends StatelessWidget {
+  const _EventPreview({
+    required this.event,
+    required this.distanceKm,
+    required this.expanded,
+    required this.onOpen,
+  });
+
+  final RadarEvent event;
+  final int? distanceKm;
+  final bool expanded;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = (event.venueName ?? event.areaName ?? event.title);
+    final sub = distanceKm == null
+        ? (event.areaName ?? 'No GPS fix')
+        : '$distanceKm km away · ${event.isLive ? 'LIVE NOW' : event.type.label}';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Row(
                 children: [
                   Flexible(
                     child: Text(
-                      e == null
-                          ? 'NO PITCH SELECTED'
-                          : (e.venueName ?? e.areaName ?? e.title)
-                              .toUpperCase(),
-                      maxLines: 2,
+                      title.toUpperCase(),
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: RadarType.heading(
-                        22,
+                        18,
                         weight: FontWeight.w700,
                         color: RadarTheme.textPrimary,
-                        tracking: 0.6,
+                        tracking: 0.4,
                         height: 1.05,
                       ),
                     ),
                   ),
                   const SizedBox(width: 6),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
                       color: RadarTheme.radar,
                       borderRadius: BorderRadius.circular(999),
@@ -1268,30 +1754,30 @@ class _PitchIntelSheet extends StatelessWidget {
                     child: Text(
                       'MATCH RADAR',
                       style: RadarType.capsTight.copyWith(
-                        fontSize: 8,
+                        fontSize: 7.5,
                         color: RadarTheme.onAccent,
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 5),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   Icon(Icons.navigation_outlined,
-                      size: 14, color: RadarTheme.info),
+                      size: 12, color: RadarTheme.info),
                   const SizedBox(width: 3),
                   Expanded(
                     child: Text(
-                      distanceKm == null
-                          ? (e?.areaName ?? 'No GPS fix')
-                          : '$distanceKm km (${_drive(distanceKm!)})',
+                      sub,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: RadarType.bodySm.copyWith(
-                        fontSize: 11.5,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w600,
-                        color: RadarTheme.info,
+                        color: event.isLive
+                            ? RadarTheme.radar
+                            : RadarTheme.info,
                       ),
                     ),
                   ),
@@ -1299,37 +1785,75 @@ class _PitchIntelSheet extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                e == null
-                    ? 'Pick a pin'
-                    : '${e.type.label} • ${e.precision == GeoPrecision.exact ? 'Exact venue' : 'Approximate area'}',
+                '${event.hostName} · ${event.precision == GeoPrecision.exact ? 'Exact venue' : 'Approximate area'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: RadarType.bodySm.copyWith(
-                  fontSize: 11.5,
+                  fontSize: 10.5,
                   color: RadarTheme.textDim,
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(width: 8),
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: RadarTheme.panelHighest,
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: RadarTheme.current.isDark
-                    ? const Color(0x66000000)
-                    : const Color(0x1F000000),
-                blurRadius: 10,
-              ),
-            ],
-          ),
-          child: Icon(Icons.directions_car_outlined,
-              size: 21, color: RadarTheme.radar),
+        const SizedBox(width: 10),
+        _SheetCta(
+          label: expanded ? 'Hide' : 'View pitch',
+          onPressed: onOpen,
         ),
       ],
+    );
+  }
+}
+
+/// Compact sheet CTA sized to fit beside the preview text on 320 px screens.
+class _SheetCta extends StatelessWidget {
+  const _SheetCta({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 108,
+      height: 40,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: RadarTheme.radar,
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: [
+            BoxShadow(
+              color: RadarTheme.radar.withValues(alpha: 0.35),
+              blurRadius: 14,
+              spreadRadius: -3,
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: RadarType.capsTight.copyWith(
+                    fontSize: 8.8,
+                    fontWeight: FontWeight.w800,
+                    color: RadarTheme.onAccent,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1576,29 +2100,3 @@ class _ScoutPresence extends StatelessWidget {
   }
 }
 
-class _EmptyIntel extends StatelessWidget {
-  const _EmptyIntel({required this.onOpen});
-
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24),
-      child: Column(
-        children: [
-          Icon(Icons.radar, size: 34, color: RadarTheme.textFaint),
-          const SizedBox(height: 8),
-          Text(
-            'No live pitches match this filter yet.',
-            style: RadarType.bodySm.copyWith(color: RadarTheme.textDim),
-          ),
-          const SizedBox(height: 8),
-          TextButton(onPressed: onOpen, child: const Text('Open the bounty board')),
-        ],
-      ),
-    );
-  }
-}
-
-String _drive(int km) => '${math.max(1, (km * 2.5).round())} mins drive';
