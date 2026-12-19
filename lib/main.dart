@@ -344,9 +344,12 @@ class _NavBarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The active pill reads violet-on-dark; the label brightens just enough
-    // to stay legible at 12pt.
-    final accent = Color.lerp(RadarTheme.pi, Colors.white, 0.5)!;
+    // Dark keeps the warm gold; light keeps the deep amber so the active
+    // label stays legible on the pale bar.
+    final dark = RadarTheme.current.isDark;
+    final accent = dark
+        ? Color.lerp(RadarTheme.pi, Colors.white, 0.5)!
+        : const Color(0xFF6B4300);
     return Semantics(
       button: true,
       selected: selected,

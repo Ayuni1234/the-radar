@@ -126,13 +126,7 @@ class _ThemeHeaderToggle extends ConsumerWidget {
         size: 21,
         color: RadarTheme.textDim,
       ),
-      onPressed: () async {
-        final next = ref.read(themeModeProvider.notifier).toggle();
-        RadarTheme.current = next == RadarBrightness.dark
-            ? RadarPalette.dark
-            : RadarPalette.light;
-        await persistThemePreference(next);
-      },
+      onPressed: () => flipAppTheme(ref),
     );
   }
 }

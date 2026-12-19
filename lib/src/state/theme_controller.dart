@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -40,6 +41,7 @@ RadarBrightness setAppTheme(Ref ref, RadarBrightness mode) {
   RadarTheme.current =
       mode == RadarBrightness.dark ? RadarPalette.dark : RadarPalette.light;
   ref.read(themeModeProvider.notifier).set(mode);
+  rebuildAllForThemeChange();
   return mode;
 }
 
@@ -50,8 +52,42 @@ void setAppThemeDirect(RadarBrightness mode) {
       mode == RadarBrightness.dark ? RadarPalette.dark : RadarPalette.light;
 }
 
+/// Rebuilds every mounted widget once so the static [RadarTheme] getters
+/// re-read the new palette. MaterialApp's `home` route survives a theme-mode
+/// change, and widgets only watching [themeModeProvider] would otherwise keep
+/// painting the old palette.
+void rebuildAllForThemeChange() {
+  final root = WidgetsBinding.instance.rootElement;
+  if (root == null) return;
+  void visit(Element element) {
+    element.markNeedsBuild();
+    element.visitChildElements(visit);
+  }
+
+  visit(root);
+}
+
 /// Flips dark ↔ light and returns the new mode.
 RadarBrightness toggleAppTheme(Ref ref) => setAppTheme(
+    ref,
+    ref.read(themeModeProvider) == RadarBrightness.dark
+        ? RadarBrightness.light
+        : RadarBrightness.dark);
+
+/// Applies [mode] from a widget callback, then repaints the whole tree and
+/// persists the choice. Call this instead of touching `RadarTheme.current`
+/// directly.
+RadarBrightness applyAppTheme(WidgetRef ref, RadarBrightness mode) {
+  RadarTheme.current =
+      mode == RadarBrightness.dark ? RadarPalette.dark : RadarPalette.light;
+  ref.read(themeModeProvider.notifier).set(mode);
+  rebuildAllForThemeChange();
+  persistThemePreference(mode);
+  return mode;
+}
+
+/// Flips dark ↔ light from a widget callback.
+RadarBrightness flipAppTheme(WidgetRef ref) => applyAppTheme(
     ref,
     ref.read(themeModeProvider) == RadarBrightness.dark
         ? RadarBrightness.light

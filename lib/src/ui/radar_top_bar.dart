@@ -157,7 +157,9 @@ class RadarTopBar extends ConsumerWidget {
                                     'PRO',
                                     style: RadarType.caps.copyWith(
                                       fontSize: 8.5,
-                                      color: RadarTheme.radar,
+                                      color: RadarTheme.current.isDark
+                                          ? RadarTheme.radar
+                                          : RadarTheme.greenDeep,
                                       height: 1.1,
                                     ),
                                   ),
@@ -247,13 +249,7 @@ class _HeaderThemeToggle extends ConsumerWidget {
     return Tooltip(
       message: isDark ? 'Switch to light theme' : 'Switch to dark theme',
       child: RadarPressScale(
-        onTap: () async {
-          final next = ref.read(themeModeProvider.notifier).toggle();
-          RadarTheme.current = next == RadarBrightness.dark
-              ? RadarPalette.dark
-              : RadarPalette.light;
-          await persistThemePreference(next);
-        },
+        onTap: () => flipAppTheme(ref),
         child: Container(
           width: size,
           height: size,
@@ -322,11 +318,13 @@ class _PiBalanceChip extends StatelessWidget {
             height: circle,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: RadarTheme.goldBright,
+              color: dark
+                  ? RadarTheme.goldBright
+                  : const Color(0xFFFFBA48),
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(
-                  color: RadarTheme.goldBright.withValues(alpha: 0.55),
+                  color: const Color(0xFFFFBA48).withValues(alpha: 0.55),
                   blurRadius: 8,
                 ),
               ],
@@ -345,7 +343,7 @@ class _PiBalanceChip extends StatelessWidget {
             '142.50',
             style: RadarType.metricMd.copyWith(
               fontSize: compact ? 13 : 15,
-              color: RadarTheme.goldBright,
+              color: RadarTheme.goldText,
               height: 1.0,
             ),
           ),

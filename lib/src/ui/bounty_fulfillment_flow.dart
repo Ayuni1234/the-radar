@@ -874,7 +874,7 @@ class _BountyDetailCard extends StatelessWidget {
                   style: RadarType.capsTight.copyWith(
                     fontSize: 9,
                     fontWeight: FontWeight.w700,
-                    color: RadarTheme.goldBright,
+                    color: RadarTheme.goldText,
                   ),
                 ),
               ),
@@ -1196,7 +1196,7 @@ class _ActionBar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(Icons.info_outline,
-                        size: 14, color: RadarTheme.goldBright),
+                        size: 14, color: RadarTheme.goldText),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -1331,12 +1331,12 @@ class _HudHeader extends StatelessWidget {
                       style: RadarType.metricMd.copyWith(
                         fontSize: 12,
                         height: 1,
-                        color: RadarTheme.goldBright,
+                        color: RadarTheme.goldText,
                       ),
                     ),
                     const SizedBox(width: 3),
                     Icon(Icons.lock_outline,
-                        size: 12, color: RadarTheme.goldBright),
+                        size: 12, color: RadarTheme.goldText),
                   ],
                 ),
               ),
@@ -1381,7 +1381,7 @@ class _StepRail extends StatelessWidget {
           ),
         ),
       ),
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
       child: Row(
         children: [
           for (var i = 0; i < titles.length; i++) ...[
@@ -1403,8 +1403,8 @@ class _StepRail extends StatelessWidget {
                           ),
                         ),
                         Container(
-                          width: 26,
-                          height: 26,
+                          width: 24,
+                          height: 24,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: done.contains(i + 1)
@@ -1453,7 +1453,7 @@ class _StepRail extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 3),
                     Text(
                       titles[i].toUpperCase(),
                       maxLines: 1,
@@ -1467,10 +1467,12 @@ class _StepRail extends StatelessWidget {
                     ),
                     Text(
                       subtitles[i],
-                      maxLines: 1,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
                       overflow: TextOverflow.ellipsis,
                       style: RadarType.bodySm.copyWith(
                         fontSize: 8,
+                        height: 1.2,
                         color: RadarTheme.textDim,
                       ),
                     ),
@@ -1592,7 +1594,7 @@ class _GpsStep extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(Icons.location_off_outlined,
-                      size: 15, color: RadarTheme.goldBright),
+                      size: 15, color: RadarTheme.goldText),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -2051,7 +2053,7 @@ class _UploadStepState extends State<_UploadStep> {
                       size: 7.5,
                       color: _complete
                           ? RadarTheme.radar
-                          : RadarTheme.goldBright,
+                          : RadarTheme.goldText,
                     ),
                   ],
                 ),
@@ -2258,7 +2260,7 @@ class _PaymentStep extends StatelessWidget {
                 Row(
                   children: [
                     Icon(Icons.workspace_premium,
-                        size: 17, color: RadarTheme.goldBright),
+                        size: 17, color: RadarTheme.goldText),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text('Scout escrow confirmed',
@@ -2284,14 +2286,14 @@ class _PaymentStep extends StatelessWidget {
                       fmtPi(bounty.amountPi),
                       style: RadarType.metricLg.copyWith(
                         fontSize: 30,
-                        color: RadarTheme.goldBright,
+                        color: RadarTheme.goldText,
                       ),
                     ),
                     const SizedBox(width: 4),
                     Text('π',
                         style: RadarType.heading(18,
                             weight: FontWeight.w700,
-                            color: RadarTheme.goldBright)),
+                            color: RadarTheme.goldText)),
                     const SizedBox(width: 8),
                     Text('ESCROWED AMOUNT',
                         style: RadarType.capsTight.copyWith(
@@ -2334,7 +2336,7 @@ class _PaymentStep extends StatelessWidget {
                     size: 16,
                     color: released
                         ? RadarTheme.radar
-                        : RadarTheme.goldBright,
+                        : RadarTheme.goldText,
                   ),
                   const SizedBox(width: 7),
                   Expanded(
@@ -2500,7 +2502,7 @@ class _EscrowFooter extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.lock_outline, size: 15, color: RadarTheme.goldBright),
+          Icon(Icons.lock_outline, size: 15, color: RadarTheme.goldText),
           const SizedBox(width: 6),
           Expanded(
             child: Text(

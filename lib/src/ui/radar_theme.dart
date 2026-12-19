@@ -100,8 +100,8 @@ class RadarPalette {
     textPrimary: Color(0xFF0C1710),
     textDim: Color(0xFF52665A),
     textFaint: Color(0xFF6F8273),
-    radar: Color(0xFF00A85C),
-    greenDeep: Color(0xFF00914F),
+    radar: Color(0xFF007A3D),
+    greenDeep: Color(0xFF006635),
     pi: Color(0xFF9A6200),
     gold: Color(0xFF9A6200),
     goldBright: Color(0xFFB87A05),
@@ -146,6 +146,11 @@ class RadarTheme {
 
   /// Text/icon color that stays readable on top of the green accent fill.
   static Color get onAccent => current.onAccent;
+
+  /// Warm gold text/icon tint that keeps AA contrast on the active surface
+  /// (bright gold in dark mode, deeper amber in light mode).
+  static Color get goldText =>
+      current.isDark ? current.goldBright : current.pi;
 
   /// Dark "midnight pitch" theme.
   static ThemeData get dark => themeFor(RadarBrightness.dark);

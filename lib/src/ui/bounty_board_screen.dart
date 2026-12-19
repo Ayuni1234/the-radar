@@ -214,7 +214,7 @@ class _BountyBoardScreenState extends ConsumerState<BountyBoardScreen> {
             const SizedBox(height: 12),
             Text(
               '${fmtPi(earnings)} π',
-              style: RadarType.metricLg.copyWith(color: RadarTheme.goldBright),
+              style: RadarType.metricLg.copyWith(color: RadarTheme.goldText),
             ),
             const SizedBox(height: 4),
             Text(
@@ -378,14 +378,14 @@ class _EscrowBadge extends StatelessWidget {
                 fmtPi(amount),
                 style: RadarType.metricLg.copyWith(
                   fontSize: 20,
-                  color: RadarTheme.goldBright,
+                  color: RadarTheme.goldText,
                 ),
               ),
               const SizedBox(width: 2),
               Text('π',
                   style: RadarType.heading(15,
                       weight: FontWeight.w600,
-                      color: RadarTheme.goldBright)),
+                      color: RadarTheme.goldText)),
             ],
           ),
         ],
@@ -417,7 +417,7 @@ class _BountyStatusPill extends StatelessWidget {
               )
             : (
                 'Most needed',
-                RadarTheme.goldBright,
+                RadarTheme.goldText,
                 Icons.local_fire_department_outlined,
                 RadarTheme.gold.withValues(alpha: 0.22),
               );
@@ -711,7 +711,7 @@ class _HowOperatorBountiesWork extends StatelessWidget {
       ('1', 'GPS Check-In', 'Geofenced pitch lock', RadarTheme.radar),
       ('2', 'Record', 'Uncut high-FPS tape', RadarTheme.cyanDeep),
       ('3', 'Upload', 'Direct Pi sync', RadarTheme.info),
-      ('4', 'Claim Bounty', 'Escrow payout in Pi', RadarTheme.goldBright),
+      ('4', 'Claim Bounty', 'Escrow payout in Pi', RadarTheme.goldText),
     ];
     return RadarPanel(
       padding: const EdgeInsets.all(14),
@@ -719,7 +719,7 @@ class _HowOperatorBountiesWork extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.lightbulb_outline, size: 19, color: RadarTheme.goldBright),
+              Icon(Icons.lightbulb_outline, size: 19, color: RadarTheme.goldText),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -767,7 +767,7 @@ class _HowOperatorBountiesWork extends StatelessWidget {
                         style: RadarType.capsTight.copyWith(
                           fontSize: 8.5,
                           color: n == '4'
-                              ? RadarTheme.goldBright
+                              ? RadarTheme.goldText
                               : RadarTheme.textPrimary,
                         ),
                       ),
@@ -810,14 +810,14 @@ class _EscrowBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.lock, size: 15, color: RadarTheme.goldBright),
+          Icon(Icons.lock, size: 15, color: RadarTheme.goldText),
           const SizedBox(width: 7),
           Expanded(
             child: Text(
               message,
               style: RadarType.bodySm.copyWith(
                 fontSize: 11,
-                color: RadarTheme.goldBright,
+                color: RadarTheme.goldText,
               ),
             ),
           ),
@@ -973,7 +973,7 @@ class _PostBountySheetState extends ConsumerState<_PostBountySheet> {
     return SheetScaffold(
       title: 'Post a stream bounty',
       icon: Icons.workspace_premium,
-      iconColor: RadarTheme.goldBright,
+      iconColor: RadarTheme.goldText,
       showClose: false,
       subtitle: 'Pi is escrowed from your wallet now and released to the '
           'streamer when you confirm the broadcast.',
@@ -1053,7 +1053,7 @@ class _PostBountySheetState extends ConsumerState<_PostBountySheet> {
           const Spacer(),
           Text('${_amount.toStringAsFixed(0)} π',
               style: TextStyle(
-                  color: RadarTheme.goldBright,
+                  color: RadarTheme.goldText,
                   fontWeight: FontWeight.w800,
                   fontSize: 15)),
         ]),

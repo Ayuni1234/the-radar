@@ -481,10 +481,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   }
 
   void _toggleTheme() {
-    final next = ref.read(themeModeProvider.notifier).toggle();
-    RadarTheme.current =
-        next == RadarBrightness.dark ? RadarPalette.dark : RadarPalette.light;
-    persistThemePreference(next);
+    flipAppTheme(ref);
   }
 
   /// [post] is the reel currently on screen — null in the discovery body,

@@ -300,13 +300,7 @@ class _ThemeToggleButton extends ConsumerWidget {
         size: 20,
         color: RadarTheme.textDim,
       ),
-      onPressed: () async {
-        final next = ref.read(themeModeProvider.notifier).toggle();
-        RadarTheme.current = next == RadarBrightness.dark
-            ? RadarPalette.dark
-            : RadarPalette.light;
-        await persistThemePreference(next);
-      },
+      onPressed: () => flipAppTheme(ref),
     );
   }
 }
@@ -367,14 +361,8 @@ class _ThemeSection extends ConsumerWidget {
               ],
               selected: {mode},
               showSelectedIcon: false,
-              onSelectionChanged: (selection) async {
-                final next = selection.first;
-                RadarTheme.current = next == RadarBrightness.dark
-                    ? RadarPalette.dark
-                    : RadarPalette.light;
-                ref.read(themeModeProvider.notifier).set(next);
-                await persistThemePreference(next);
-              },
+              onSelectionChanged: (selection) =>
+                  applyAppTheme(ref, selection.first),
             ),
           ]),
         ],
