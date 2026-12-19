@@ -332,10 +332,13 @@ class AuthController extends AsyncNotifier<AuthState> {
     debugPrint('[Auth] onboarding complete for ${updated.username} '
         '(role=${updated.role.name}, minor=${updated.isMinor})');
 
+    final region = regionCoordinates(updated.country, updated.city);
     final next = session.copyWith(
       needsOnboarding: false,
       role: updated.role,
       isMinor: updated.isMinor,
+      viewerLatitude: region.$1,
+      viewerLongitude: region.$2,
       regionLabel: _regionLabelFor(updated.country, updated.city),
     );
     state = AsyncData(AuthSignedIn(next));
@@ -396,8 +399,11 @@ class AuthController extends AsyncNotifier<AuthState> {
       if (idx >= 0) DemoSeed.profiles[idx] = updated;
     }
 
+    final region = regionCoordinates(updated.country, updated.city);
     final next = session.copyWith(
       role: updated.role,
+      viewerLatitude: region.$1,
+      viewerLongitude: region.$2,
       regionLabel: _regionLabelFor(updated.country, updated.city),
     );
     state = AsyncData(AuthSignedIn(next));

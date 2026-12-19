@@ -91,8 +91,19 @@ class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
   }
 
   ({double lat, double lon}) _origin(RadarSession? session) {
-    final lat = _deviceLat ?? session?.viewerLatitude;
-    final lon = _deviceLon ?? session?.viewerLongitude;
+    if (_deviceLat != null && _deviceLon != null) {
+      return (lat: _deviceLat!, lon: _deviceLon!);
+    }
+    // The regional base label ("City, Country") is the source of truth: it
+    // updates on onboarding and in settings, while session viewer
+    // coordinates can lag behind until the next sign-in.
+    final label = (session?.regionLabel ?? '').trim();
+    if (label.isNotEmpty) {
+      final rc = regionCoordinates(label, label);
+      return (lat: rc.$1, lon: rc.$2);
+    }
+    final lat = session?.viewerLatitude;
+    final lon = session?.viewerLongitude;
     if (lat != null && lon != null) return (lat: lat, lon: lon);
     return (lat: _kDefaultLat, lon: _kDefaultLon);
   }
@@ -377,12 +388,21 @@ class _RadarMapScreenState extends ConsumerState<RadarMapScreen> {
                       left: 12,
                       bottom: sheetH + 6,
                       child: IgnorePointer(
-                        child: Text(
-                          '© OpenStreetMap · CARTO',
-                          style: RadarType.capsTight.copyWith(
-                            fontSize: 7.5,
-                            color: RadarTheme.textPrimary.withValues(
-                                alpha: dark ? 0.55 : 0.65),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: RadarTheme.panelLowest
+                                .withValues(alpha: dark ? 0.72 : 0.82),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '© Esri · HERE · Garmin · OSM',
+                            style: RadarType.capsTight.copyWith(
+                              fontSize: 8,
+                              color: RadarTheme.textPrimary
+                                  .withValues(alpha: dark ? 0.85 : 0.9),
+                            ),
                           ),
                         ),
                       ),
@@ -1130,9 +1150,11 @@ class _LiveRadarMapState extends State<_LiveRadarMap> {
   @override
   Widget build(BuildContext context) {
     final dark = RadarTheme.current.isDark;
+    // Esri Canvas basemaps: no API key, CORS-enabled, dark + light twins
+    // that match the app theme (CARTO now watermarks keyless tiles).
     final tileUrl = dark
-        ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
-        : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png';
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+        : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
 
     final circles = <CircleMarker>[
       if (widget.showGeofences) ...[
@@ -1224,7 +1246,6 @@ class _LiveRadarMapState extends State<_LiveRadarMap> {
             TileLayer(
               key: ValueKey('radar-tiles-${dark ? 'dark' : 'light'}'),
               urlTemplate: tileUrl,
-              subdomains: const ['a', 'b', 'c', 'd'],
               userAgentPackageName: 'dev.radar.app',
               tileProvider: NetworkTileProvider(
                 silenceExceptions: true,
@@ -1488,8 +1509,12 @@ class _MapTool extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: RadarTheme.panelHighest.withValues(alpha: 0.88),
-        shape: const CircleBorder(),
+        color: RadarTheme.panelHighest.withValues(alpha: 0.94),
+        elevation: 3,
+        shadowColor: const Color(0x66000000),
+        shape: CircleBorder(
+          side: BorderSide(color: RadarTheme.lineStrong),
+        ),
         child: InkWell(
           onTap: onTap,
           customBorder: const CircleBorder(),

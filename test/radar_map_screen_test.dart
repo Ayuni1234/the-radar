@@ -87,18 +87,24 @@ List<RadarEvent> _events() => <RadarEvent>[
       ),
     ];
 
+const _limbeSession = RadarSession(
+  piUid: 'test-uid',
+  username: 'Ayuni',
+  kycVerified: true,
+  isDemo: true,
+  profileId: 'p-ayuni',
+  viewerLatitude: 4.0227,
+  viewerLongitude: 9.1992,
+  regionLabel: 'Limbe, Cameroon',
+);
+
 class _FixedAuth extends AuthController {
+  _FixedAuth(this.session);
+
+  final RadarSession session;
+
   @override
-  Future<AuthState> build() async => const AuthSignedIn(RadarSession(
-        piUid: 'test-uid',
-        username: 'Ayuni',
-        kycVerified: true,
-        isDemo: true,
-        profileId: 'p-ayuni',
-        viewerLatitude: 4.0227,
-        viewerLongitude: 9.1992,
-        regionLabel: 'Limbe, Cameroon',
-      ));
+  Future<AuthState> build() async => AuthSignedIn(session);
 }
 
 class _FixedBounties extends StreamBountiesController {
@@ -137,7 +143,11 @@ void main() {
     LocationService.overrideForTesting = null;
   });
 
-  Future<ProviderContainer> pumpMap(WidgetTester tester, Size size) async {
+  Future<ProviderContainer> pumpMap(
+    WidgetTester tester,
+    Size size, {
+    RadarSession session = _limbeSession,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     await tester.binding.setSurfaceSize(size);
@@ -146,7 +156,7 @@ void main() {
 
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        authProvider.overrideWith(_FixedAuth.new),
+        authProvider.overrideWith(() => _FixedAuth(session)),
         streamBountiesProvider.overrideWith(_FixedBounties.new),
         radarEventsProvider.overrideWith(_FixedEvents.new),
         profilesProvider.overrideWith(_FixedProfiles.new),
@@ -205,6 +215,45 @@ void main() {
     expect(sheet.bottom, 800);
     expect(sheet.height, lessThan(140));
     expect(find.text('NO PITCH SELECTED'), findsOneWidget);
+  });
+
+  testWidgets('map centres on the regional base, not stale session coords',
+      (tester) async {
+    // Onboarding sets the region label but the session coordinates can still
+    // hold the old fallback (Accra) until the next sign-in. The map must use
+    // the region base so Limbe pins stay in view.
+    await pumpMap(
+      tester,
+      const Size(360, 800),
+      session: const RadarSession(
+        piUid: 'test-uid',
+        username: 'Ayuni',
+        kycVerified: true,
+        isDemo: true,
+        profileId: 'p-ayuni',
+        viewerLatitude: 5.6037,
+        viewerLongitude: -0.1870,
+        regionLabel: 'Limbe, Cameroon',
+      ),
+    );
+
+    expect(find.textContaining('4.0227° N'), findsOneWidget);
+    expect(find.textContaining('0.1870° W'), findsNothing);
+    final pin = tester.getRect(
+        find.byKey(const ValueKey('map-bounty-pin-b-nearest-open')));
+    expect(pin.left, greaterThanOrEqualTo(0));
+    expect(pin.right, lessThanOrEqualTo(360));
+    expect(pin.top, greaterThanOrEqualTo(0));
+    expect(pin.bottom, lessThanOrEqualTo(800));
+
+    // Keyless Esri basemap tiles (CARTO now watermarks keyless tiles).
+    final layers = tester
+        .widgetList<TileLayer>(find.byType(TileLayer))
+        .toList();
+    expect(layers, isNotEmpty);
+    expect(layers.first.urlTemplate, contains('arcgisonline.com'));
+    expect(layers.first.urlTemplate, isNot(contains('cartocdn')));
+    expect(find.textContaining('Esri'), findsOneWidget);
   });
 
   testWidgets('tapping a bounty pin selects it, syncs board and opens flow',
