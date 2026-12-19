@@ -47,32 +47,28 @@ class _WebCameraRecorder implements iface.CameraRecorder {
   final List<web.Blob> _chunks = [];
   String _mimeType = 'video/webm';
   DateTime? _startedAt;
+  iface.CameraFacing _facing = iface.CameraFacing.back;
+  bool _canFlip = false;
+
+  @override
+  iface.CameraFacing get facing => _facing;
+
+  @override
+  bool get canFlip => _canFlip;
 
   @override
   Future<void> openPreview() async {
     if (_stream != null) return;
     web.MediaStream stream;
     try {
-      final devices = web.window.navigator.mediaDevices;
-      try {
-        stream = await devices
-            .getUserMedia(web.MediaStreamConstraints(
-              video: true.toJS,
-              audio: true.toJS,
-            ))
-            .toDart;
-      } catch (_) {
-        // No microphone (or mic blocked) — a silent clip is still useful.
-        stream = await devices
-            .getUserMedia(web.MediaStreamConstraints(
-              video: true.toJS,
-              audio: false.toJS,
-            ))
-            .toDart;
-      }
+      // Rear camera first (`facingMode: { ideal: 'environment' }`), with
+      // fallbacks for devices without a rear camera or a microphone.
+      stream = await _requestStream(iface.CameraFacing.back);
     } catch (e) {
       throw iface.CameraException(_cameraErrorMessage(e));
     }
+    _facing = _detectFacing(stream, iface.CameraFacing.back);
+    _canFlip = await _detectCanFlip();
 
     final video = web.HTMLVideoElement()
       ..autoplay = true
@@ -85,8 +81,9 @@ class _WebCameraRecorder implements iface.CameraRecorder {
       ..height = '100%'
       ..objectFit = 'cover'
       ..backgroundColor = '#000000'
-      ..borderRadius = '16px';
+      ..borderRadius = '0';
     video.srcObject = stream;
+    _applyMirror(video);
 
     _video = video;
     _previewVideo = video;
@@ -105,6 +102,134 @@ class _WebCameraRecorder implements iface.CameraRecorder {
       // Autoplay can be deferred until the next gesture; the stream stays
       // attached and starts painting on the first frame.
     }
+  }
+
+  /// Requests a camera stream for [facing].
+  ///
+  /// Tries, in order: preferred lens with microphone → preferred lens without
+  /// microphone (silent clip) → any camera without a facing constraint.
+  Future<web.MediaStream> _requestStream(iface.CameraFacing wanted) async {
+    final devices = web.window.navigator.mediaDevices;
+    Object? lastError;
+    for (final audio in const [true, false]) {
+      try {
+        return await _getUserMedia(devices, wanted, withAudio: audio);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    // Some browsers reject a `facingMode` constraint outright. Fall back to a
+    // plain video request so the camera still opens.
+    try {
+      return await _getUserMedia(devices, wanted,
+          withAudio: false, constrainFacing: false);
+    } catch (e) {
+      lastError = e;
+    }
+    throw lastError;
+  }
+
+  Future<web.MediaStream> _getUserMedia(
+    web.MediaDevices devices,
+    iface.CameraFacing wanted, {
+    required bool withAudio,
+    bool constrainFacing = true,
+  }) {
+    final video = constrainFacing
+        ? web.MediaTrackConstraints(
+            facingMode: {
+              'ideal': wanted == iface.CameraFacing.front
+                  ? 'user'
+                  : 'environment',
+            }.jsify()!,
+          )
+        : true.toJS;
+    return devices
+        .getUserMedia(web.MediaStreamConstraints(
+          video: video,
+          audio: withAudio.toJS,
+        ))
+        .toDart;
+  }
+
+  iface.CameraFacing _detectFacing(
+    web.MediaStream stream,
+    iface.CameraFacing requested,
+  ) {
+    try {
+      final tracks = stream.getVideoTracks().toDart;
+      if (tracks.isNotEmpty) {
+        final mode = tracks.first.getSettings().facingMode;
+        if (mode == 'user') return iface.CameraFacing.front;
+        if (mode == 'environment') return iface.CameraFacing.back;
+      }
+    } catch (_) {
+      // Settings unavailable — trust what we asked for.
+    }
+    return requested;
+  }
+
+  Future<bool> _detectCanFlip() async {
+    try {
+      final list =
+          (await web.window.navigator.mediaDevices.enumerateDevices().toDart)
+              .toDart;
+      var videoInputs = 0;
+      for (final device in list) {
+        if (device.kind == 'videoinput') videoInputs++;
+      }
+      return videoInputs > 1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Front previews are mirrored like a native selfie camera. Recorded bytes
+  /// stay un-mirrored.
+  void _applyMirror(web.HTMLVideoElement video) {
+    video.style.transform =
+        _facing == iface.CameraFacing.front ? 'scaleX(-1)' : '';
+  }
+
+  @override
+  Future<void> flipCamera() async {
+    if (_stream == null) {
+      throw iface.CameraException('Open the camera before flipping.');
+    }
+    if (_recorder != null) {
+      throw iface.CameraException('Stop recording before flipping the camera.');
+    }
+    final target = _facing == iface.CameraFacing.back
+        ? iface.CameraFacing.front
+        : iface.CameraFacing.back;
+    final previous = _stream;
+    web.MediaStream stream;
+    try {
+      stream = await _requestStream(target);
+    } catch (e) {
+      throw iface.CameraException(_cameraErrorMessage(e));
+    }
+    _facing = _detectFacing(stream, target);
+    final video = _video;
+    if (video != null) {
+      try {
+        video.srcObject = stream;
+        _applyMirror(video);
+        await video.play().toDart;
+      } catch (_) {}
+    }
+    _stream = stream;
+    _stopStream(previous);
+  }
+
+  void _stopStream(web.MediaStream? stream) {
+    if (stream == null) return;
+    try {
+      final tracks = stream.getTracks().toDart;
+      for (final track in tracks) {
+        track.stop();
+      }
+    } catch (_) {}
   }
 
   @override
@@ -214,14 +339,9 @@ class _WebCameraRecorder implements iface.CameraRecorder {
     if (identical(_previewVideo, video)) _previewVideo = null;
     final stream = _stream;
     _stream = null;
-    if (stream != null) {
-      try {
-        final tracks = stream.getTracks().toDart;
-        for (final track in tracks) {
-          track.stop();
-        }
-      } catch (_) {}
-    }
+    _stopStream(stream);
+    _facing = iface.CameraFacing.back;
+    _canFlip = false;
   }
 
   String _pickMimeType() {

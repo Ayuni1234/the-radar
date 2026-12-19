@@ -87,6 +87,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
   // Real camera recording state (web getUserMedia + MediaRecorder).
   CameraRecorder? _camera;
   bool _cameraBusy = false;
+  bool _viewfinderOpen = false;
   String? _cameraError;
   bool _recording = false;
   CameraRecording? _clip;
@@ -144,7 +145,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
     final flow = ref.watch(paymentFlowProvider);
     final escrowed = flow.phase != PiPaymentPhase.idle;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       backgroundColor: RadarTheme.ink,
       bottomNavigationBar: _ActionBar(
         action: _primaryAction(),
@@ -191,19 +192,13 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
                       ),
                     2 => _RecordStep(
                         key: const ValueKey('record'),
-                        bounty: b,
                         done: _done.contains(2),
                         seconds: _seconds,
                         recording: _recording,
                         cameraBusy: _cameraBusy,
                         cameraError: _cameraError,
-                        preview: _camera?.buildPreview(),
                         clip: _clip,
-                        onStartCamera: _openCamera,
-                        onPickFile: _pickClip,
-                        onToggle: _toggleRecording,
                         onReset: _resetClip,
-                        onFinish: _finishRecording,
                       ),
                     3 => _UploadStep(
                         key: _uploadKey,
@@ -239,6 +234,29 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         ],
       ),
       ),
+    );
+
+    final cam = _camera;
+    if (!_viewfinderOpen || cam == null) return scaffold;
+    return Stack(
+      children: [
+        scaffold,
+        Positioned.fill(
+          child: _CameraViewfinder(
+            preview: cam.buildPreview(),
+            recording: _recording,
+            seconds: _seconds,
+            busy: _cameraBusy,
+            facing: cam.facing,
+            canFlip: cam.canFlip,
+            error: _cameraError,
+            onExit: _exitViewfinder,
+            onFlip: _flipCamera,
+            onToggle: _toggleRecording,
+            onChooseFile: _chooseFileFromViewfinder,
+          ),
+        ),
+      ],
     );
   }
 
@@ -478,6 +496,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
       setState(() {
         _camera = cam;
         _cameraBusy = false;
+        _viewfinderOpen = true;
       });
     } on CameraException catch (e) {
       await cam.dispose();
@@ -497,6 +516,72 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
     }
   }
 
+  Future<void> _flipCamera() async {
+    final cam = _camera;
+    if (cam == null || _cameraBusy || _recording) return;
+    setState(() {
+      _cameraBusy = true;
+      _cameraError = null;
+    });
+    try {
+      await cam.flipCamera();
+      if (!mounted) return;
+      setState(() => _cameraBusy = false);
+    } on CameraException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _cameraBusy = false;
+        _cameraError = e.reason;
+      });
+      _toast(e.reason);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _cameraBusy = false;
+        _cameraError = 'Could not flip the camera — try again.';
+      });
+      _toast('Could not flip the camera — try again.');
+    }
+  }
+
+  Future<void> _exitViewfinder() async {
+    if (_cameraBusy) return;
+    _ticker?.cancel();
+    _ticker = null;
+    final wasRecording = _recording;
+    final cam = _camera;
+    _camera = null;
+    setState(() {
+      _viewfinderOpen = false;
+      _recording = false;
+      _seconds = 0;
+    });
+    if (cam == null) return;
+    if (wasRecording) {
+      try {
+        await cam.stopRecording();
+      } catch (_) {}
+    }
+    await cam.dispose();
+  }
+
+  Future<void> _chooseFileFromViewfinder() async {
+    if (_cameraBusy) return;
+    _ticker?.cancel();
+    _ticker = null;
+    final cam = _camera;
+    if (_recording) {
+      setState(() => _recording = false);
+      if (cam != null) {
+        try {
+          await cam.stopRecording();
+        } catch (_) {}
+      }
+    }
+    setState(() => _viewfinderOpen = false);
+    await _pickClip();
+  }
+
   Future<void> _pickClip() async {
     if (_cameraBusy || _done.contains(2) || _recording) return;
     setState(() {
@@ -508,7 +593,10 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
           .pick(video: true, allowOffline: true);
       if (!mounted) return;
       if (picked == null) {
-        setState(() => _cameraBusy = false);
+        setState(() {
+          _cameraBusy = false;
+          if (_camera != null) _viewfinderOpen = true;
+        });
         return;
       }
       final ext = (picked.file.extension ?? 'mp4').toLowerCase();
@@ -525,6 +613,7 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
       if (!mounted) return;
       setState(() {
         _cameraBusy = false;
+        _viewfinderOpen = false;
         _recording = false;
         _seconds = clip.durationSeconds;
         _clip = clip;
@@ -604,7 +693,11 @@ class _BountyFulfillmentFlowState extends ConsumerState<BountyFulfillmentFlow> {
         _toast('No video was captured — try recording again.');
         return;
       }
+      _camera = null;
+      await cam.dispose();
+      if (!mounted) return;
       setState(() {
+        _viewfinderOpen = false;
         _clip = clip;
         _seconds = clip.durationSeconds;
       });
@@ -1619,38 +1712,25 @@ class _GpsStep extends StatelessWidget {
 class _RecordStep extends StatelessWidget {
   const _RecordStep({
     super.key,
-    required this.bounty,
     required this.done,
     required this.seconds,
     required this.recording,
     required this.cameraBusy,
     required this.cameraError,
-    required this.preview,
     required this.clip,
-    required this.onStartCamera,
-    required this.onPickFile,
-    required this.onToggle,
     required this.onReset,
-    required this.onFinish,
   });
 
-  final StreamBounty bounty;
   final bool done;
   final int seconds;
   final bool recording;
   final bool cameraBusy;
   final String? cameraError;
-  final Widget? preview;
   final CameraRecording? clip;
-  final VoidCallback onStartCamera;
-  final VoidCallback onPickFile;
-  final VoidCallback onToggle;
   final VoidCallback onReset;
-  final VoidCallback onFinish;
 
   @override
   Widget build(BuildContext context) {
-    final livePreview = preview != null && !done && clip == null;
     final locked = done;
     final ready = clip != null && !done;
     return _StepCard(
@@ -1703,7 +1783,7 @@ class _RecordStep extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: RadarCaps(
-                  livePreview ? 'LIVE CAMERA' : 'TAPE',
+                  ready ? 'CLIP READY' : 'TAPE',
                   size: 6.5,
                   color: RadarTheme.cyanDeep,
                 ),
@@ -1720,24 +1800,22 @@ class _RecordStep extends StatelessWidget {
                 children: [
                   ColoredBox(
                     color: RadarTheme.panelLowest,
-                    child: livePreview
-                        ? preview!
-                        : CustomPaint(painter: TacticalGridPainter(spacing: 26)),
+                    child: CustomPaint(
+                        painter: TacticalGridPainter(spacing: 26)),
                   ),
-                  if (!livePreview)
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: const Alignment(0, -0.3),
-                          radius: 1.1,
-                          colors: [
-                            RadarTheme.radar.withValues(alpha: 0.14),
-                            RadarTheme.panelLowest,
-                          ],
-                        ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(0, -0.3),
+                        radius: 1.1,
+                        colors: [
+                          RadarTheme.radar.withValues(alpha: 0.14),
+                          RadarTheme.panelLowest,
+                        ],
                       ),
                     ),
-                  if (ready && clip!.posterBytes != null && !livePreview)
+                  ),
+                  if (ready && clip!.posterBytes != null)
                     Image.memory(
                       clip!.posterBytes!,
                       fit: BoxFit.cover,
@@ -1751,7 +1829,7 @@ class _RecordStep extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     )
-                  else if (!livePreview && (locked || ready))
+                  else if (locked || ready)
                     Center(
                       child: Icon(
                         locked ? Icons.check_circle : Icons.movie_outlined,
@@ -1759,7 +1837,7 @@ class _RecordStep extends StatelessWidget {
                         color: locked ? RadarTheme.radar : RadarTheme.cyanDeep,
                       ),
                     )
-                  else if (!livePreview)
+                  else
                     Center(
                       child: Icon(
                         Icons.videocam_outlined,
@@ -1839,10 +1917,10 @@ class _RecordStep extends StatelessWidget {
               tone: RadarGhostTone.cyan,
               onPressed: onReset,
             ),
-          ] else if (livePreview && !recording) ...[
+          ] else ...[
             const SizedBox(height: 6),
             Text(
-              'The camera stays on this device until you finish. Five '
+              'Opens in a full-screen viewfinder, rear camera first. Five '
               'seconds minimum. If the camera is blocked, use Choose video '
               'file below.',
               textAlign: TextAlign.center,
@@ -1853,6 +1931,301 @@ class _RecordStep extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Full-screen native-like viewfinder shown while the camera is open.
+///
+/// The preview fills the screen and keeps its own aspect ratio (cover crop,
+/// never stretched). Only the essential HUD controls sit on top: exit, camera
+/// label + timer, flip, record/stop, and a low-key file fallback.
+class _CameraViewfinder extends StatelessWidget {
+  const _CameraViewfinder({
+    required this.preview,
+    required this.recording,
+    required this.seconds,
+    required this.busy,
+    required this.facing,
+    required this.canFlip,
+    required this.error,
+    required this.onExit,
+    required this.onFlip,
+    required this.onToggle,
+    required this.onChooseFile,
+  });
+
+  final Widget preview;
+  final bool recording;
+  final int seconds;
+  final bool busy;
+  final CameraFacing facing;
+  final bool canFlip;
+  final String? error;
+  final VoidCallback onExit;
+  final VoidCallback onFlip;
+  final VoidCallback onToggle;
+  final VoidCallback onChooseFile;
+
+  @override
+  Widget build(BuildContext context) {
+    final rear = facing == CameraFacing.back;
+    return Material(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(child: preview),
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.55),
+                    Colors.transparent,
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: 0.72),
+                  ],
+                  stops: const [0, 0.2, 0.66, 1],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      _HudCircleButton(
+                        key: const Key('viewfinder-exit'),
+                        tooltip: 'Exit camera',
+                        icon: Icons.close,
+                        onTap: busy ? null : onExit,
+                      ),
+                      const Spacer(),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _HudPill(
+                            key: const Key('viewfinder-facing'),
+                            text: rear ? 'REAR CAMERA' : 'FRONT CAMERA',
+                            dotColor: RadarTheme.radar,
+                          ),
+                          if (recording) ...[
+                            const SizedBox(height: 6),
+                            _HudPill(
+                              key: const Key('viewfinder-timer'),
+                              text: 'REC ${_clock(seconds)}',
+                              dotColor: RadarTheme.alert,
+                            ),
+                          ],
+                        ],
+                      ),
+                      const Spacer(),
+                      // Balance the row so the pills stay centred.
+                      const SizedBox(width: 44, height: 44),
+                    ],
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: RadarTheme.alert.withValues(alpha: 0.6)),
+                      ),
+                      child: Text(
+                        error!,
+                        textAlign: TextAlign.center,
+                        style: RadarType.bodySm.copyWith(
+                          fontSize: 10.5,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _HudCircleButton(
+                        key: const Key('viewfinder-flip'),
+                        tooltip: canFlip
+                            ? 'Flip camera'
+                            : 'Only one camera on this device',
+                        icon: Icons.flip_camera_ios_outlined,
+                        onTap: (canFlip && !busy && !recording) ? onFlip : null,
+                      ),
+                      const SizedBox(width: 36),
+                      _RecordShutterButton(
+                        key: const Key('viewfinder-record'),
+                        recording: recording,
+                        onTap: busy ? null : onToggle,
+                      ),
+                      const SizedBox(width: 36),
+                      // Keep the shutter centred.
+                      const SizedBox(width: 44, height: 44),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    key: const Key('viewfinder-choose-file'),
+                    onPressed: busy ? null : onChooseFile,
+                    icon: const Icon(Icons.folder_open, size: 15),
+                    label: const Text('Choose video file'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      textStyle: RadarType.bodySm.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HudPill extends StatelessWidget {
+  const _HudPill({super.key, required this.text, required this.dotColor});
+
+  final String text;
+  final Color dotColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: RadarType.capsTight.copyWith(
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+              letterSpacing: 0.8,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HudCircleButton extends StatelessWidget {
+  const _HudCircleButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.45),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(
+              icon,
+              size: 22,
+              color: enabled ? Colors.white : Colors.white38,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RecordShutterButton extends StatelessWidget {
+  const _RecordShutterButton({
+    super.key,
+    required this.recording,
+    required this.onTap,
+  });
+
+  final bool recording;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Semantics(
+      button: true,
+      label: recording ? 'Stop recording' : 'Start recording',
+      child: Tooltip(
+        message: recording ? 'Stop recording' : 'Start recording',
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: 78,
+            height: 78,
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.black.withValues(alpha: 0.25),
+              border: Border.all(color: Colors.white, width: 3),
+            ),
+            child: Center(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                width: recording ? 30 : 58,
+                height: recording ? 30 : 58,
+                decoration: BoxDecoration(
+                  color: enabled
+                      ? RadarTheme.alert
+                      : RadarTheme.alert.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(recording ? 8 : 999),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

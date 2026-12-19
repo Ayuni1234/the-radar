@@ -27,6 +27,17 @@ class _UnsupportedCameraRecorder implements CameraRecorder {
   Widget buildPreview() => const SizedBox.shrink();
 
   @override
+  bool get canFlip => false;
+
+  @override
+  CameraFacing get facing => CameraFacing.back;
+
+  @override
+  Future<void> flipCamera() async {
+    throw CameraException('This device has no camera to flip.');
+  }
+
+  @override
   Future<void> dispose() async {}
 }
 

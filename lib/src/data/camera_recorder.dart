@@ -3,7 +3,17 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import 'camera_recorder_stub.dart'
+    if (dart.library.io) 'camera_recorder_mobile.dart'
     if (dart.library.js_interop) 'camera_recorder_web.dart' as impl;
+
+/// Which way the active camera lens points.
+enum CameraFacing {
+  /// Rear / environment camera. The default for filming a pitch.
+  back,
+
+  /// Front / selfie camera.
+  front,
+}
 
 /// A finished in-app camera recording ready for upload or local playback.
 class CameraRecording {
@@ -42,13 +52,15 @@ class CameraException implements Exception {
   String toString() => reason;
 }
 
-/// Platform camera recorder: live preview, record, stop, release.
+/// Platform camera recorder: live preview, record, stop, flip, release.
 ///
-/// Web builds use `getUserMedia` + `MediaRecorder`; VM builds compile a
-/// stub whose [openPreview] throws a [CameraException] so the UI offers the
+/// Web builds use `getUserMedia` + `MediaRecorder` (rear camera requested by
+/// default via `facingMode`); mobile builds use the device camera plugin and
+/// pick [CameraLensDirection.back] first; other VM builds compile a stub
+/// whose [openPreview] throws a [CameraException] so the UI offers the
 /// file-pick fallback instead.
 abstract class CameraRecorder {
-  /// Requests camera access and starts the live preview.
+  /// Requests camera access and starts the live preview, rear camera first.
   Future<void> openPreview();
 
   /// Starts recording the open preview into a clip.
@@ -60,12 +72,27 @@ abstract class CameraRecorder {
   /// Flutter widget hosting the live preview.
   Widget buildPreview();
 
+  /// Whether this device has a second camera the user can flip to.
+  bool get canFlip;
+
+  /// Which lens the preview and recording currently use.
+  CameraFacing get facing;
+
+  /// Switches between the rear and front camera.
+  Future<void> flipCamera();
+
   /// Stops the recorder, releases the camera and microphone.
   Future<void> dispose();
 }
 
+/// Test hook: when set, [createCameraRecorder] returns this recorder instead
+/// of the platform implementation.
+@visibleForTesting
+CameraRecorder Function()? cameraRecorderFactoryForTesting;
+
 /// Creates the platform camera recorder.
-CameraRecorder createCameraRecorder() => impl.createCameraRecorder();
+CameraRecorder createCameraRecorder() =>
+    (cameraRecorderFactoryForTesting ?? impl.createCameraRecorder)();
 
 /// Creates a local `blob:` URL for a recording so demo/offline mode can
 /// play it back in the same session. Empty string on platforms without
