@@ -272,7 +272,7 @@ class _ReviewBodyState extends ConsumerState<_ReviewBody> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: RadarTheme.gold,
-              foregroundColor: const Color(0xFF442B00),
+              foregroundColor: RadarTheme.onGold,
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(releasing ? 'Release & pay' : 'Request release'),
@@ -316,31 +316,27 @@ class _MissionHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Flexible(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: RadarTheme.panelHighest,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: RadarCaps(
-                    'BOUNTY #${bounty.id.replaceAll('demo-bounty-', 'B-').toUpperCase()}',
-                    size: 8,
-                    color: RadarTheme.cyanDeep,
-                  ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: RadarTheme.panelHighest,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: RadarCaps(
+                  'BOUNTY #${bounty.id.replaceAll('demo-bounty-', 'B-').toUpperCase()}',
+                  size: 8,
+                  color: RadarTheme.cyanDeep,
                 ),
               ),
-              const SizedBox(width: 6),
               const LiveDot(size: 6, animate: false),
-              const SizedBox(width: 4),
-              Flexible(
-                child: RadarCaps('TELEMETRY SYNCED',
-                    size: 8, color: RadarTheme.radar),
-              ),
-              const Spacer(),
+              RadarCaps('TELEMETRY SYNCED',
+                  size: 8, color: RadarTheme.radar),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
@@ -355,7 +351,7 @@ class _MissionHeader extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             bounty.title.toUpperCase(),
-            maxLines: 2,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: RadarType.heading(
               23,
@@ -368,7 +364,7 @@ class _MissionHeader extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             '${bounty.areaName}${bounty.venueName != null ? ' • ${bounty.venueName}' : ''}',
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: RadarType.bodySm.copyWith(
               fontSize: 10.5,
@@ -399,35 +395,19 @@ class _MissionHeader extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              '@${(bounty.streamerName ?? bounty.posterName).replaceAll(' ', '_').toLowerCase()}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: RadarType.bodySm.copyWith(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: RadarTheme.textPrimary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 4, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: RadarTheme.gold.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: RadarCaps('PIONEER PRO',
-                                size: 6.5, color: RadarTheme.goldBright),
-                          ),
-                        ],
-                      ),
                       Text(
-                        '⭐ 4.98 Rating • ${bounty.durationMinutes} min verified',
+                        '@${(bounty.streamerName ?? bounty.posterName).replaceAll(' ', '_').toLowerCase()}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: RadarType.bodySm.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: RadarTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '⭐ 4.98 • ${bounty.durationMinutes} min verified',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: RadarType.bodySm.copyWith(
@@ -452,6 +432,17 @@ class _MissionHeader extends StatelessWidget {
                           color: RadarTheme.textPrimary,
                           height: 1.1,
                         ),
+                      ),
+                      const SizedBox(height: 2),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: RadarTheme.gold.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: RadarCaps('PIONEER PRO',
+                            size: 6.5, color: RadarTheme.goldText),
                       ),
                     ],
                   ),
@@ -876,7 +867,7 @@ class _CaptureDetails extends StatelessWidget {
               RadarCaps(
                 confirmed ? 'VERIFIED' : 'PENDING',
                 size: 7.5,
-                color: confirmed ? RadarTheme.radar : RadarTheme.goldBright,
+                color: confirmed ? RadarTheme.radar : RadarTheme.goldText,
               ),
             ],
           ),
@@ -1038,8 +1029,7 @@ class _ProofChecklist extends StatelessWidget {
                           ),
                           Text(
                             sub,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            maxLines: 2,
                             style: RadarType.bodySm.copyWith(
                               fontSize: 9,
                               color: RadarTheme.textDim,
@@ -1114,7 +1104,7 @@ class _EscrowRelease extends StatelessWidget {
                     RadarCaps(
                       'Smart Contract Escrow',
                       size: 8.5,
-                      color: RadarTheme.goldBright,
+                      color: RadarTheme.goldText,
                       tracking: 0.9,
                     ),
                     const SizedBox(height: 2),
@@ -1130,7 +1120,7 @@ class _EscrowRelease extends StatelessWidget {
                             style: RadarType.heading(
                               34,
                               weight: FontWeight.w700,
-                              color: RadarTheme.goldBright,
+                              color: RadarTheme.goldText,
                               height: 1.0,
                             ),
                           ),
@@ -1138,7 +1128,7 @@ class _EscrowRelease extends StatelessWidget {
                           Text('π',
                               style: RadarType.heading(20,
                                   weight: FontWeight.w700,
-                                  color: RadarTheme.goldBright)),
+                                  color: RadarTheme.goldText)),
                           const SizedBox(width: 6),
                           Text(
                             '~${(bounty.amountPi * 32).toStringAsFixed(0)} USD',
@@ -1169,7 +1159,7 @@ class _EscrowRelease extends StatelessWidget {
                       size: 14,
                       color: released
                           ? RadarTheme.radar
-                          : RadarTheme.goldBright,
+                          : RadarTheme.goldText,
                     ),
                     const SizedBox(width: 4),
                     RadarCaps(
@@ -1179,7 +1169,7 @@ class _EscrowRelease extends StatelessWidget {
                       size: 7.5,
                       color: released
                           ? RadarTheme.radar
-                          : RadarTheme.goldBright,
+                          : RadarTheme.goldText,
                     ),
                   ],
                 ),
@@ -1206,7 +1196,7 @@ class _EscrowRelease extends StatelessWidget {
                           )),
                     ),
                     RadarCaps(_ratingLabels[rating - 1],
-                        size: 7.5, color: RadarTheme.goldBright),
+                        size: 7.5, color: RadarTheme.goldText),
                   ],
                 ),
                 Row(
@@ -1222,7 +1212,7 @@ class _EscrowRelease extends StatelessWidget {
                             i <= rating ? Icons.star : Icons.star_border,
                             size: 25,
                             color: i <= rating
-                                ? RadarTheme.goldBright
+                                ? RadarTheme.goldText
                                 : RadarTheme.textFaint,
                           ),
                         ),
@@ -1247,7 +1237,7 @@ class _EscrowRelease extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(Icons.hourglass_top,
-                      size: 15, color: RadarTheme.goldBright),
+                      size: 15, color: RadarTheme.goldText),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -1287,7 +1277,7 @@ class _EscrowRelease extends StatelessWidget {
                   ? RadarTheme.onAccent
                   : muted
                       ? RadarTheme.textDim
-                      : const Color(0xFF2B1A00);
+                      : RadarTheme.onGold;
               return Container(
                 height: 50,
                 width: double.infinity,
@@ -1297,7 +1287,7 @@ class _EscrowRelease extends StatelessWidget {
                         ? [RadarTheme.radar, RadarTheme.greenDeep]
                         : muted
                             ? [RadarTheme.panelHigh, RadarTheme.panelHigh]
-                            : [RadarTheme.goldBright, RadarTheme.gold],
+                            : RadarTheme.goldButtonGradient,
                   ),
                   borderRadius: BorderRadius.circular(10),
                   boxShadow: muted || released

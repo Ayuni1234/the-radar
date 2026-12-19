@@ -324,27 +324,29 @@ class _MapHeader extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: RadarTheme.panelHighest,
                       borderRadius: BorderRadius.circular(999),
-                      boxShadow: const [
+                      boxShadow: [
                         BoxShadow(
-                          color: Color(0x99000000),
+                          color: RadarTheme.current.isDark
+                              ? const Color(0x99000000)
+                              : const Color(0x24000000),
                           blurRadius: 16,
-                          offset: Offset(0, 4),
+                          offset: const Offset(0, 4),
                         ),
                       ],
                     ),
                     child: Row(
                       children: [
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 10),
                         Icon(Icons.explore_outlined,
-                            size: 19, color: RadarTheme.radar),
-                        const SizedBox(width: 8),
+                            size: 18, color: RadarTheme.radar),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: TextField(
                             controller: controller,
                             onChanged: onQuery,
                             textInputAction: TextInputAction.search,
                             style: RadarType.bodySm.copyWith(
-                              fontSize: 12.5,
+                              fontSize: 11.0,
                               color: RadarTheme.textPrimary,
                             ),
                             decoration: InputDecoration(
@@ -357,7 +359,7 @@ class _MapHeader extends StatelessWidget {
                               hintText:
                                   'Search pitch, player name, or borough...',
                               hintStyle: RadarType.bodySm.copyWith(
-                                fontSize: 12.5,
+                                fontSize: 11.0,
                                 color:
                                     RadarTheme.textDim.withValues(alpha: 0.6),
                               ),
@@ -367,9 +369,11 @@ class _MapHeader extends StatelessWidget {
                         IconButton(
                           tooltip: 'Recenter GPS',
                           onPressed: onRecenter,
-                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 30, height: 30),
                           icon: Icon(Icons.my_location,
-                              size: 19, color: RadarTheme.info),
+                              size: 17, color: RadarTheme.info),
                         ),
                       ],
                     ),
@@ -620,11 +624,12 @@ class _TacticalRadarMapState extends State<_TacticalRadarMap>
                       ),
                       for (final event in widget.events)
                         if (projection.pointFor(event.id) != null)
-                          _eventPin(event, projection.pointFor(event.id)!),
+                          _eventPin(
+                              event, projection.pointFor(event.id)!, size.width),
                       for (final bounty in widget.bounties)
                         if (projection.pointFor('b-${bounty.id}') != null)
-                          _bountyPin(
-                              bounty, projection.pointFor('b-${bounty.id}')!),
+                          _bountyPin(bounty,
+                              projection.pointFor('b-${bounty.id}')!, size.width),
                     ],
                   ),
                 ),
@@ -661,9 +666,10 @@ class _TacticalRadarMapState extends State<_TacticalRadarMap>
     );
   }
 
-  Widget _eventPin(RadarEvent event, Offset point) {
+  Widget _eventPin(RadarEvent event, Offset point, double width) {
+    final dx = point.dx.clamp(111.0, math.max(111.0, width - 111.0)).toDouble();
     return Positioned(
-      left: point.dx,
+      left: dx,
       top: point.dy,
       child: FractionalTranslation(
         translation: const Offset(-0.5, -1.0),
@@ -673,15 +679,18 @@ class _TacticalRadarMapState extends State<_TacticalRadarMap>
             event: event,
             selected: event.id == widget.selectedId,
             live: event.isLive,
+            showCard: width >= 480 || event.id == widget.selectedId,
           ),
         ),
       ),
     );
   }
 
-  Widget _bountyPin(StreamBounty bounty, Offset point) {
+  Widget _bountyPin(StreamBounty bounty, Offset point, double width) {
+    final dx = point.dx.clamp(88.0, math.max(88.0, width - 88.0)).toDouble();
+    final showCard = width >= 480;
     return Positioned(
-      left: point.dx,
+      left: dx,
       top: point.dy,
       child: FractionalTranslation(
         translation: const Offset(-0.5, -1.0),
@@ -691,15 +700,21 @@ class _TacticalRadarMapState extends State<_TacticalRadarMap>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
+              if (showCard)
+                Container(
                 constraints: const BoxConstraints(maxWidth: 160),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: RadarTheme.panel.withValues(alpha: 0.92),
                   borderRadius: BorderRadius.circular(RadarRadius.card),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x99000000), blurRadius: 14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: RadarTheme.current.isDark
+                          ? const Color(0x99000000)
+                          : const Color(0x24000000),
+                      blurRadius: 14,
+                    ),
                   ],
                 ),
                 child: Column(
@@ -725,7 +740,7 @@ class _TacticalRadarMapState extends State<_TacticalRadarMap>
                           height: 13,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: RadarTheme.goldBright,
+                            color: RadarTheme.goldCoin,
                             shape: BoxShape.circle,
                           ),
                           child: Text('π',
@@ -743,7 +758,7 @@ class _TacticalRadarMapState extends State<_TacticalRadarMap>
                             overflow: TextOverflow.ellipsis,
                             style: RadarType.capsTight.copyWith(
                               fontSize: 8,
-                              color: RadarTheme.goldBright,
+                              color: RadarTheme.goldText,
                             ),
                           ),
                         ),
@@ -752,13 +767,13 @@ class _TacticalRadarMapState extends State<_TacticalRadarMap>
                   ],
                 ),
               ),
-              const SizedBox(height: 2),
+              if (showCard) const SizedBox(height: 2),
               Container(
                 width: 20,
                 height: 20,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: RadarTheme.goldBright,
+                  color: RadarTheme.goldCoin,
                   shape: BoxShape.circle,
                   boxShadow: [
                     BoxShadow(
@@ -799,11 +814,13 @@ class _PitchPin extends StatelessWidget {
     required this.event,
     required this.selected,
     required this.live,
+    this.showCard = true,
   });
 
   final RadarEvent event;
   final bool selected;
   final bool live;
+  final bool showCard;
 
   @override
   Widget build(BuildContext context) {
@@ -811,17 +828,20 @@ class _PitchPin extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
+        if (showCard)
+          Container(
           constraints: const BoxConstraints(maxWidth: 206),
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
           decoration: BoxDecoration(
             color: RadarTheme.panelHighest.withValues(alpha: 0.96),
             borderRadius: BorderRadius.circular(RadarRadius.sheet),
-            boxShadow: const [
+            boxShadow: [
               BoxShadow(
-                color: Color(0xB3000000),
+                color: RadarTheme.current.isDark
+                    ? const Color(0xB3000000)
+                    : const Color(0x26000000),
                 blurRadius: 20,
-                offset: Offset(0, 6),
+                offset: const Offset(0, 6),
               ),
             ],
           ),
@@ -943,7 +963,11 @@ class _PitchPin extends StatelessWidget {
               child: Icon(
                 live ? Icons.sports_soccer : Icons.videocam_outlined,
                 size: 15,
-                color: live ? RadarTheme.onAccent : const Color(0xFF001F24),
+                color: live
+                    ? RadarTheme.onAccent
+                    : (RadarTheme.current.isDark
+                        ? const Color(0xFF001F24)
+                        : const Color(0xFFFFFFFF)),
               ),
             ),
           ],
@@ -1051,10 +1075,10 @@ class _Projection {
     final p = points[id];
     if (p == null) return null;
     final usableW = math.max(size.width - 130, 50.0);
-    final usableH = math.max(size.height - 190, 50.0);
+    final usableH = math.max(size.height - 230, 30.0);
     final x = ((p.lon - minLon) / (maxLon - minLon)).clamp(0.0, 1.0);
     final y = 1 - ((p.lat - minLat) / (maxLat - minLat)).clamp(0.0, 1.0);
-    return Offset(65 + x * usableW, 76 + y * usableH);
+    return Offset(65 + x * usableW, 118 + y * usableH);
   }
 }
 
@@ -1222,10 +1246,10 @@ class _PitchIntelSheet extends StatelessWidget {
                           ? 'NO PITCH SELECTED'
                           : (e.venueName ?? e.areaName ?? e.title)
                               .toUpperCase(),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: RadarType.heading(
-                        24,
+                        22,
                         weight: FontWeight.w700,
                         color: RadarTheme.textPrimary,
                         tracking: 0.6,
@@ -1257,7 +1281,7 @@ class _PitchIntelSheet extends StatelessWidget {
                   Icon(Icons.navigation_outlined,
                       size: 14, color: RadarTheme.info),
                   const SizedBox(width: 3),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       distanceKm == null
                           ? (e?.areaName ?? 'No GPS fix')
@@ -1271,25 +1295,17 @@ class _PitchIntelSheet extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Text('•',
-                      style: RadarType.capsTight
-                          .copyWith(color: RadarTheme.textFaint)),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      e == null
-                          ? 'Pick a pin'
-                          : '${e.type.label} • ${e.precision == GeoPrecision.exact ? 'Exact venue' : 'Approximate area'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: RadarType.bodySm.copyWith(
-                        fontSize: 11.5,
-                        color: RadarTheme.textDim,
-                      ),
-                    ),
-                  ),
                 ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                e == null
+                    ? 'Pick a pin'
+                    : '${e.type.label} • ${e.precision == GeoPrecision.exact ? 'Exact venue' : 'Approximate area'}',
+                style: RadarType.bodySm.copyWith(
+                  fontSize: 11.5,
+                  color: RadarTheme.textDim,
+                ),
               ),
             ],
           ),
@@ -1301,8 +1317,13 @@ class _PitchIntelSheet extends StatelessWidget {
           decoration: BoxDecoration(
             color: RadarTheme.panelHighest,
             shape: BoxShape.circle,
-            boxShadow: const [
-              BoxShadow(color: Color(0x66000000), blurRadius: 10),
+            boxShadow: [
+              BoxShadow(
+                color: RadarTheme.current.isDark
+                    ? const Color(0x66000000)
+                    : const Color(0x1F000000),
+                blurRadius: 10,
+              ),
             ],
           ),
           child: Icon(Icons.directions_car_outlined,
@@ -1334,8 +1355,13 @@ class _PlayerTelemetry extends StatelessWidget {
       decoration: BoxDecoration(
         color: RadarTheme.panelHigh,
         borderRadius: BorderRadius.circular(RadarRadius.sheet),
-        boxShadow: const [
-          BoxShadow(color: Color(0x59000000), blurRadius: 16),
+        boxShadow: [
+          BoxShadow(
+            color: RadarTheme.current.isDark
+                ? const Color(0x59000000)
+                : const Color(0x1A000000),
+            blurRadius: 16,
+          ),
         ],
       ),
       child: Row(
@@ -1422,7 +1448,7 @@ class _PlayerTelemetry extends StatelessWidget {
                     MetricChip(
                       code: 'FORM',
                       value: (host?.rating ?? 0).toStringAsFixed(1),
-                      accent: RadarTheme.goldBright,
+                      accent: RadarTheme.goldText,
                     ),
                   ],
                 ),

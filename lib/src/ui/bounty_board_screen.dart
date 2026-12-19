@@ -724,10 +724,10 @@ class _HowOperatorBountiesWork extends StatelessWidget {
               Expanded(
                 child: Text(
                   'HOW OPERATOR BOUNTIES WORK',
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: RadarType.heading(
-                    17,
+                    15.5,
                     weight: FontWeight.w600,
                     color: RadarTheme.textPrimary,
                     tracking: 0.6,
@@ -980,7 +980,7 @@ class _PostBountySheetState extends ConsumerState<_PostBountySheet> {
       footer: FilledButton.icon(
         style: FilledButton.styleFrom(
           backgroundColor: RadarTheme.gold,
-          foregroundColor: const Color(0xFF442B00),
+          foregroundColor: RadarTheme.onGold,
         ),
         onPressed: _busy ? null : _submit,
         icon: _busy

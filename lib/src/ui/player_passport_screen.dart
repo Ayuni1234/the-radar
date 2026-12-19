@@ -389,7 +389,7 @@ class _PassportHero extends StatelessWidget {
                                 width: 5,
                                 height: 5,
                                 decoration: BoxDecoration(
-                                  color: RadarTheme.goldBright,
+                                  color: RadarTheme.goldText,
                                   shape: BoxShape.circle,
                                 ),
                               ),
@@ -398,7 +398,7 @@ class _PassportHero extends StatelessWidget {
                                     ? 'Scout Interest: High'
                                     : 'Scout Interest: Watching',
                                 size: 8,
-                                color: RadarTheme.goldBright,
+                                color: RadarTheme.goldText,
                               ),
                             ],
                           ),
@@ -916,7 +916,7 @@ class _BroadcastNode extends StatelessWidget {
             RadarCaps(
               live ? 'SCOUT TRANSMISSION ON' : 'TRANSMISSION STANDBY',
               size: 8,
-              color: RadarTheme.goldBright,
+              color: RadarTheme.goldText,
             ),
           ],
         ),
@@ -1035,7 +1035,7 @@ class _BroadcastNode extends StatelessWidget {
                         child: Text('π',
                             style: RadarType.caps.copyWith(
                                 fontSize: 12,
-                                color: RadarTheme.goldBright)),
+                                color: RadarTheme.goldText)),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -1045,7 +1045,7 @@ class _BroadcastNode extends StatelessWidget {
                             RadarCaps(
                               'Active Pi Bounty • ${bounty!.posterName}',
                               size: 8,
-                              color: RadarTheme.goldBright,
+                              color: RadarTheme.goldText,
                             ),
                             Text(
                               bounty!.title,
@@ -1066,7 +1066,7 @@ class _BroadcastNode extends StatelessWidget {
                               style: RadarType.metricMd.copyWith(
                                 fontSize: 13,
                                 height: 1,
-                                color: RadarTheme.goldBright,
+                                color: RadarTheme.goldText,
                               )),
                           RadarCaps('ESCROW HELD',
                               size: 7, color: RadarTheme.textFaint),

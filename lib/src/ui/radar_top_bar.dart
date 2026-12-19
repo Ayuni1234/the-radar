@@ -318,9 +318,7 @@ class _PiBalanceChip extends StatelessWidget {
             height: circle,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: dark
-                  ? RadarTheme.goldBright
-                  : const Color(0xFFFFBA48),
+              color: RadarTheme.goldCoin,
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(

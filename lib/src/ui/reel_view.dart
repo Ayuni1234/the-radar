@@ -443,8 +443,7 @@ class _NoSessionStrip extends StatelessWidget {
             Expanded(
               child: Text(
                 'No live session scheduled — open the passport',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                maxLines: 2,
                 style: RadarType.bodySm.copyWith(
                   fontSize: 11.5,
                   color: RadarTheme.textDim,
@@ -598,9 +597,9 @@ class _ReelActionRailState extends State<ReelActionRail> {
           ),
           _RailAction(
             icon: _scouted ? Icons.star : Icons.star_border,
-            color: RadarTheme.goldBright,
+            color: RadarTheme.goldText,
             label: 'Scout',
-            labelColor: RadarTheme.goldBright,
+            labelColor: RadarTheme.goldText,
             compact: widget.compact,
             onTap: () {
               setState(() => _scouted = !_scouted);
@@ -609,7 +608,7 @@ class _ReelActionRailState extends State<ReelActionRail> {
                     ? '$name pinned to your priority watchlist'
                     : 'Removed from watchlist',
                 _scouted ? Icons.star : Icons.star_border,
-                RadarTheme.goldBright,
+                RadarTheme.goldText,
               );
             },
           ),

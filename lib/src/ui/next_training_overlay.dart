@@ -160,7 +160,7 @@ class NextTrainingOverlayCard extends StatelessWidget {
         const SizedBox(width: 7),
         Expanded(
           child: Text(
-            live ? 'LIVE SESSION — IN PROGRESS' : 'LIVE SESSION INVITATION',
+            'LIVE SESSION',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: RadarType.heading(
@@ -352,7 +352,7 @@ class NextTrainingOverlayCard extends StatelessWidget {
                     height: 16,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: RadarTheme.goldBright,
+                      color: RadarTheme.goldCoin,
                       shape: BoxShape.circle,
                     ),
                     child: Text(
@@ -373,7 +373,7 @@ class NextTrainingOverlayCard extends StatelessWidget {
                       style: RadarType.heading(
                         14,
                         weight: FontWeight.w700,
-                        color: RadarTheme.goldBright,
+                        color: RadarTheme.goldText,
                         tracking: 0.4,
                       ),
                     ),

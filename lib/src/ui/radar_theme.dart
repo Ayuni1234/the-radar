@@ -25,6 +25,7 @@ class RadarPalette {
     required this.alert,
     required this.info,
     required this.onAccent,
+    required this.onGold,
     required this.panelLowest,
     required this.panelHighest,
     required this.lineStrong,
@@ -62,6 +63,9 @@ class RadarPalette {
   /// Readable text/icon color on top of the green accent fill.
   final Color onAccent;
 
+  /// Readable text/icon colour on top of a gold fill.
+  final Color onGold;
+
   /// Uploaded spec dark palette (`DESIGN.md` + every screen).
   static const RadarPalette dark = RadarPalette(
     isDark: true,
@@ -84,6 +88,7 @@ class RadarPalette {
     cyanDeep: Color(0xFF00DAF3),
     alert: Color(0xFFFF5C5C),
     onAccent: Color(0xFF003919),
+    onGold: Color(0xFF442B00),
   );
 
   /// Derived light twin: same layout, inverted elevation ladder, accents
@@ -109,6 +114,7 @@ class RadarPalette {
     cyanDeep: Color(0xFF006C7C),
     alert: Color(0xFFC62828),
     onAccent: Color(0xFFFFFFFF),
+    onGold: Color(0xFFFFFFFF),
   );
 }
 
@@ -151,6 +157,19 @@ class RadarTheme {
   /// (bright gold in dark mode, deeper amber in light mode).
   static Color get goldText =>
       current.isDark ? current.goldBright : current.pi;
+
+  /// Foreground colour on top of a solid gold fill.
+  static Color get onGold => current.onGold;
+
+  /// Bright coin fill for the π badge (kept vivid in both modes so the dark
+  /// glyph inside stays readable).
+  static Color get goldCoin =>
+      current.isDark ? current.goldBright : const Color(0xFFFFBA48);
+
+  /// Fill gradient for primary escrow buttons.
+  static List<Color> get goldButtonGradient => current.isDark
+      ? [current.goldBright, current.gold]
+      : const [Color(0xFF9A6200), Color(0xFF7A4E00)];
 
   /// Dark "midnight pitch" theme.
   static ThemeData get dark => themeFor(RadarBrightness.dark);

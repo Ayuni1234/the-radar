@@ -67,7 +67,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Scaffold(
       backgroundColor: RadarTheme.ink,
       appBar: AppBar(
-        title: const Text('Account settings'),
+        title: const Text('Settings'),
         actions: [
           const _ThemeToggleButton(),
           IconButton(
@@ -349,6 +349,21 @@ class _ThemeSection extends ConsumerWidget {
               ),
             ),
             SegmentedButton<RadarBrightness>(
+              style: ButtonStyle(
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected)
+                      ? RadarTheme.radar
+                      : RadarTheme.panelHigh,
+                ),
+                foregroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected)
+                      ? RadarTheme.onAccent
+                      : RadarTheme.textPrimary,
+                ),
+                side: WidgetStatePropertyAll(
+                  BorderSide(color: RadarTheme.stroke),
+                ),
+              ),
               segments: const [
                 ButtonSegment(
                     value: RadarBrightness.dark,
@@ -614,7 +629,7 @@ class _RegionSection extends StatelessWidget {
             child: TextField(
               controller: cityCtrl,
               decoration: const InputDecoration(
-                labelText: 'City / regional base',
+                labelText: 'City / region',
                 border: OutlineInputBorder(),
                 isDense: true,
               ),

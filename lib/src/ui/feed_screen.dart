@@ -323,8 +323,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   /// still carries the discovery tools (composer, sessions, filters, theme,
   /// safeguarding, report).
   Widget _topBar({FeedPost? post, bool ownPost = false}) {
-    return RadarTopBar(
-      onBack: _stepBack,
+    return ValueListenableBuilder<bool>(
+      valueListenable: HomeShell.canGoBack,
+      builder: (context, canGoBack, _) => RadarTopBar(
+      onBack: canGoBack ? _stepBack : null,
       onAvatarTap: _openAccountHub,
       onBalanceTap: _openWallet,
       trailing: PopupMenuButton<_ReelMenuAction>(
@@ -377,6 +379,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               child: Text('Delete post'),
             ),
         ],
+      ),
       ),
     );
   }

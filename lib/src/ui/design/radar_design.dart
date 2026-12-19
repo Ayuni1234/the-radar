@@ -593,7 +593,7 @@ class _RadarGhostButtonState extends State<RadarGhostButton> {
           RadarTheme.info.withValues(alpha: 0.55),
         ),
       RadarGhostTone.gold => (
-          RadarTheme.goldBright,
+          RadarTheme.goldText,
           RadarTheme.gold.withValues(alpha: 0.12),
           RadarTheme.gold.withValues(alpha: 0.40),
         ),

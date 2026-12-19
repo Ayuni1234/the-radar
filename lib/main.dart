@@ -188,12 +188,22 @@ class HomeShell extends ConsumerStatefulWidget {
   static bool goBack(BuildContext context) =>
       context.findAncestorStateOfType<_HomeShellState>()?.goBack() ?? false;
 
+  /// Whether there is a tab to walk back to. The Discover header hides its
+  /// back chevron when this is false so the region line has room to fit.
+  static final ValueNotifier<bool> canGoBack = ValueNotifier<bool>(false);
+
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    HomeShell.canGoBack.value = false;
+  }
 
   /// Tabs visited before the current one, most recent last. Bounded so a long
   /// session cannot grow it without limit.
@@ -206,15 +216,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       if (_trail.length > 8) _trail.removeAt(0);
       _index = i;
     });
+    HomeShell.canGoBack.value = _trail.isNotEmpty || _index != 0;
   }
 
   bool goBack() {
     if (_trail.isNotEmpty) {
       setState(() => _index = _trail.removeLast());
+      HomeShell.canGoBack.value = _trail.isNotEmpty || _index != 0;
       return true;
     }
     if (_index != 0) {
       setState(() => _index = 0);
+      HomeShell.canGoBack.value = false;
       return true;
     }
     return false;
